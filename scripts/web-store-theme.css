@@ -1,0 +1,166 @@
+:root {
+  --theme-line: color-mix(in srgb, var(--theme-muted) 20%, transparent);
+  --theme-card: color-mix(in srgb, var(--theme-surface) 90%, transparent);
+  --theme-hover: color-mix(in srgb, var(--theme-accent) 11%, var(--theme-surface));
+  --theme-selected: color-mix(in srgb, var(--theme-accent) 16%, var(--theme-surface));
+  --theme-ring: color-mix(in srgb, var(--theme-accent) 56%, transparent);
+  --launcher-panel: var(--theme-surface);
+  --launcher-toolbar: var(--theme-rail);
+  --launcher-divider: var(--theme-line);
+  --launcher-card: var(--theme-card);
+  --launcher-card-hover: var(--theme-hover);
+  --launcher-dialog: var(--theme-raised);
+}
+
+:root, .launch-screen[data-eclipse-palette] {
+  --eclipse-accent: var(--theme-accent);
+  --eclipse-accent-rgb: var(--theme-accent-rgb);
+  --eclipse-highlight: var(--theme-highlight);
+  --eclipse-bright: var(--theme-accent);
+  --eclipse-light-hot: var(--theme-accent-rgb);
+  --eclipse-light-shadow: var(--theme-secondary-rgb);
+}
+
+body,
+:root .launcher-shell {
+  color: var(--theme-text);
+  background-color: var(--theme-base);
+  background-image: var(--theme-scene);
+}
+
+/* The shell owns the wallpaper so switching views cannot restart or tile it. */
+:root .launcher-shell :is(.launcher-page-surface, .home-view, .store-hero, .launcher-content) {
+  background-color: transparent;
+}
+
+:root .launcher-shell :is(.launcher-panel, .launcher-toolbar, .settings-navigation, [data-clips-sidebar], .clips-mode-settings > nav),
+:root .launcher-shell .topbar {
+  background-color: var(--theme-rail);
+  border-color: var(--theme-line);
+}
+
+:root .launcher-shell .topbar[data-game-open] {
+  background-image: linear-gradient(90deg, var(--theme-base), var(--theme-rail));
+}
+
+:root .launcher-shell[data-unfocused] :is(.topbar, .launcher-toolbar.sticky) {
+  background: var(--theme-rail) !important;
+}
+
+:root .launcher-shell :is(.launcher-card, .settings-content-body > div > section, .settings-glass-card, .appearance-card),
+:root :is(.friends-window, .app-select-menu, .app-dropdown-surface, .clip-editor, .bp-viewer-panel) {
+  background-color: var(--theme-card);
+  border-color: var(--theme-line);
+}
+
+:root .launcher-shell :is(.launcher-card, .launcher-panel), :root .app-dropdown-surface {
+  backdrop-filter: none;
+}
+
+:root :is(.app-select-menu, .app-dropdown-surface) {
+  background: var(--theme-raised) !important;
+}
+
+:root :is(.clip-editor-header, .clip-editor-menu, .clip-inspector, .bp-topbar, .bp-rail, .friends-window) {
+  background: var(--theme-rail);
+  border-color: var(--theme-line);
+}
+
+:root .launcher-shell .game-detail-modal-overlay,
+:root .bp-scene {
+  background-color: var(--theme-base);
+  background-image: var(--theme-scene);
+}
+
+:root .launcher-shell .game-detail-modal-hero-gradient {
+  background: linear-gradient(to top, var(--theme-base), transparent);
+}
+
+:root :is(.settings-view, .clips-mode-settings, .big-picture) {
+  --settings-line: var(--theme-line);
+  --settings-muted: var(--theme-muted);
+  --settings-accent: var(--theme-accent);
+  --bp-line: var(--theme-line);
+  --bp-muted: var(--theme-muted);
+  --bp-accent: var(--theme-accent);
+  --bp-focus: var(--theme-highlight);
+}
+
+:root .launcher-shell :is(.text-hub-text, .settings-page-heading h1),
+:root .settings-content-body h2,
+:root :is(.friends-titlebar h2, .clip-editor-heading strong, .bp-brand strong) {
+  color: var(--theme-text);
+}
+
+:root .launcher-shell :is(.text-hub-muted, .settings-page-heading span, .settings-nav-group > p, .appearance-description),
+:root :is(.app-select-menu, .clip-editor-heading > span, .friends-tabs > button:not([aria-selected="true"])) {
+  color: var(--theme-muted);
+}
+
+:root .launcher-shell :is(.sidebar-item, .settings-nav-group > button):hover,
+:root :is(.bp-nav button, .topbar-action):hover {
+  background-color: var(--theme-hover);
+}
+
+:root .launcher-shell :is(.sidebar-item.active, .settings-nav-group > button[aria-current], [data-clips-sidebar] nav > button[aria-current], .clips-mode-settings nav > button[aria-current]),
+:root :is(.bp-nav button[aria-current], .topbar-action[data-open], .app-select-menu button[aria-selected="true"], .clip-settings-nav button[aria-current]) {
+  background-color: var(--theme-selected);
+  border-color: var(--theme-ring);
+  color: var(--theme-highlight);
+}
+
+:root :is(.sidebar-item.active, .settings-nav-group > button[aria-current], .bp-nav button[aria-current]) > svg {
+  color: var(--theme-accent);
+}
+
+:root .launcher-shell :is(.sidebar-item.active, .settings-nav-group > button[aria-current])::before {
+  background-color: var(--theme-accent);
+}
+
+:root .launcher-shell :is(.text-hub-accent, .hover\:text-hub-accent:hover) {
+  color: var(--theme-accent);
+}
+
+:root :is(.launcher-shell .bg-hub-accent, .clip-export-button, .launch-screen__start, .airplay-primary, .bp-play) {
+  background-color: var(--theme-accent);
+  color: var(--theme-on-accent);
+}
+
+:root :is(.launcher-shell .bg-hub-accent, .clip-export-button, .launch-screen__start, .airplay-primary, .bp-play):hover:not(:disabled) {
+  background-color: var(--theme-highlight);
+}
+
+:root :is(.settings-view, .clips-mode-settings, .big-picture, .clip-editor, .friends-window) :is(button, input, textarea, a):focus-visible {
+  outline-color: var(--theme-accent);
+}
+
+:root :is(.settings-view, .clips-mode-settings) button[role="switch"][aria-checked="true"],
+:root .settings-view .settings-toggle > input:checked + span {
+  background-color: var(--theme-accent);
+  border-color: var(--theme-accent);
+}
+
+:root :is(.settings-view, .clips-mode-settings) button[role="switch"][aria-checked="true"] > span,
+:root .settings-view .settings-toggle > input:checked + span::before {
+  background-color: var(--theme-on-accent);
+}
+
+:root .clip-library-toolbar::before {
+  background: var(--theme-rail);
+  border-color: var(--theme-line);
+}
+
+:root .friends-chat-bubble[data-own] {
+  border-color: var(--theme-ring);
+  background: var(--theme-selected);
+}
+
+:root .launch-atmosphere__scene {
+  background-color: var(--theme-base);
+  background-image: var(--theme-scene);
+}
+
+/* Keep accent contrast when the shared performance mode removes visual effects. */
+:root .launcher-shell [data-eclipse-trigger] > img {
+  filter: var(--theme-logo-filter) !important;
+}
