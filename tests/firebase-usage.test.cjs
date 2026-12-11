@@ -1,14 +1,16 @@
 const test = require('node:test'), assert = require('node:assert/strict')
 const load = require('./download-loader.cjs')
 
-function fixture(t, { shared = false } = {}) {
+function fixture(t, { shared = false, previousVersion, acceptAppVersion = true } = {}) {
   const previous = global.window
   t.after(() => { global.window = previous })
   const state = { settings: { userUid: 'owner', friendCode: 'ECL-OWNER', username: 'Owner', eclipseFriends: [] }, library: [], installedGames: [], activeGame: null,
     updateSettings(patch) { state.settings = { ...state.settings, ...patch } } }
   const listeners = new Map(), counts = { reads: 0, writes: 0, subscriptions: 0, requests: 0, sharedRefresh: 0 }
-  let cloud = { uid: 'owner', schemaVersion: 2, username: 'Owner', friendCode: 'ECL-OWNER', friends: [], status: 'online', currentGame: null, lastSeen: 123 }
+  const patches = []
+  let cloud = { ...(previousVersion ? { appVersion: previousVersion } : {}), uid: 'owner', schemaVersion: 2, username: 'Owner', friendCode: 'ECL-OWNER', friends: [], status: 'online', currentGame: null, lastSeen: 123 }
   const snapshot = () => ({ exists: () => true, data: () => cloud, metadata: { fromCache: false } })
+  const readDoc = async () => { counts.reads++; return snapshot() }
   let receive, authChanged
   const auth = { currentUser: { uid: 'owner' }, authStateReady: async () => {} }
   const store = { getState: () => state, setState(patch) { Object.assign(state, patch) } }
@@ -22,15 +24,19 @@ function fixture(t, { shared = false } = {}) {
     'firebase/firestore': {
       getFirestore: () => ({}), doc: (_db, collection, id) => ({ collection, id }), collection: (_db, name) => name,
       where: () => ({}), documentId: () => '__name__', query: () => ({}),
-      getDoc: async () => { counts.reads++; return snapshot() }, getDocs: async () => ({ docs: [] }),
+      getDoc: readDoc, getDocFromServer: readDoc, getDocs: async () => ({ docs: [] }),
       onSnapshot(ref, options, callback) { counts.subscriptions++; listeners.set(ref.id || 'friends', typeof options === 'function' ? options : callback); return () => listeners.delete(ref.id || 'friends') },
-      updateDoc: async (_ref, patch) => { counts.writes++; cloud = { ...cloud, ...patch } },
+      updateDoc: async (_ref, patch) => {
+        if (!acceptAppVersion && Object.hasOwn(patch, 'appVersion')) throw Object.assign(Error('Previous rules'), { code: 'permission-denied' })
+        patches.push(patch)
+        counts.writes++; cloud = { ...cloud, ...patch }
+      },
       serverTimestamp: () => ({ timestamp: true }), deleteField: () => ({ delete: true }),
     },
     './friendRequests': { friendFromProfile: (data, id) => ({ id, ...data }), createFriendRequests: () => ({ start() { counts.requests++ }, stop() {} }) },
     '../store/gameStore': { useGameStore: store }, './notificationService': {},
   })('src/services/firebaseService.ts')
-  return { service, state, counts, cloud: () => cloud, auth, snapshot,
+  return { service, state, counts, patches, cloud: () => cloud, auth, snapshot,
     ownSnapshot: () => listeners.get('owner')(snapshot()), receive: value => receive(value), authChanged: () => authChanged(auth.currentUser), sharedSnapshot }
 }
 
@@ -38,6 +44,7 @@ test('reopening an unchanged profile performs no extra reads or writes; real edi
   const f = fixture(t)
   await f.service.refreshFriendsPresence(true)
   await f.service.syncMyProfile()
+  assert.equal(f.cloud().appVersion, require('../package.json').version)
   const baseline = { ...f.counts }
   for (let i = 0; i < 100; i++) await f.service.syncMyProfile()
   assert.equal(f.counts.reads, baseline.reads)
@@ -47,6 +54,27 @@ test('reopening an unchanged profile performs no extra reads or writes; real edi
   await f.service.syncMyProfile()
   assert.equal(f.counts.writes, baseline.writes + 1)
   assert.equal(f.cloud().username, 'New name'); assert.equal(f.cloud().bio, 'New bio')
+  assert.equal(Object.hasOwn(f.patches.at(-1), 'appVersion'), false)
+})
+
+test('an installed update replaces the previous version in the existing profile write', async t => {
+  const f = fixture(t, { previousVersion: '1.0.0' })
+  await f.service.syncMyProfile()
+  assert.equal(f.patches.length, 1)
+  assert.equal(f.patches[0].appVersion, require('../package.json').version)
+  await f.service.syncMyProfile()
+  assert.equal(f.patches.length, 1)
+})
+
+test('old rules do not block profile changes while the version field is being rolled out', async t => {
+  const f = fixture(t, { acceptAppVersion: false })
+  await f.service.syncMyProfile()
+  assert.equal(f.patches.length, 1)
+  assert.equal(Object.hasOwn(f.patches[0], 'appVersion'), false)
+  f.state.updateSettings({ username: 'Current profile' })
+  await f.service.syncMyProfile()
+  assert.equal(f.patches.length, 2)
+  assert.deepEqual(f.patches[1], { username: 'Current profile' })
 })
 
 test('automatic reopening uses live state; manual reload reads again without duplicating healthy listeners', async t => {

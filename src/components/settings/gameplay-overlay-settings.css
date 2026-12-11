@@ -18,7 +18,7 @@
 .overlay-settings-list>.settings-glass-card { border:0!important; border-bottom:1px solid #ffffff0b!important; border-radius:0!important; background:transparent!important; box-shadow:none; }
 .overlay-settings-list>.settings-glass-card>div:first-child { min-height:73px; padding:17px 2px; gap:15px; }
 .overlay-settings-list>.settings-glass-card>div:first-child>div:first-child>div:first-child { width:30px; height:30px; border-radius:6px; background:#ffffff04; color:#8d8988; }
-.overlay-settings-list>.settings-glass-card:has(>div:first-child [role=switch][aria-checked=true])>div:first-child>div:first-child>div:first-child { color:#d3a783; background:#bd885b0c; }
+.overlay-settings-list>.settings-glass-card:has(>div:first-child [role=switch][aria-checked=true])>div:first-child>div:first-child>div:first-child { color:var(--eclipse-accent, #d3a783); background:#bd885b0c; }
 .gameplay-overlay-tab .gameplay-overlay-switch { display:inline-flex; flex-shrink:0; width:38px; height:22px; position:relative; padding:0; border-radius:9999px; background:rgba(255,255,255,.15); cursor:pointer; transition:background-color 140ms linear; }
 .gameplay-overlay-tab .gameplay-overlay-switch>span { display:block; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:9999px; background:#b8b6b3; pointer-events:none; transform:translateX(0); transition:transform 140ms cubic-bezier(.2,.75,.25,1),background-color 140ms linear; box-shadow:none; }
 .gameplay-overlay-tab .gameplay-overlay-switch[aria-checked=true] { background:#d6d1cb; }

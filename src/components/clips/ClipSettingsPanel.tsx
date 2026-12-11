@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { ArrowLeft, Check, Film, FolderOpen, Keyboard, Mic, Monitor, Play, RefreshCw, Scissors, SlidersHorizontal } from 'lucide-react'
+import { ArrowLeft, Camera, Check, Film, FolderOpen, Keyboard, Mic, Monitor, Play, RefreshCw, Scissors, SlidersHorizontal } from 'lucide-react'
 import { SceneTransition } from '../shared/SceneTransition'
 import { useClipStore } from '../../store/clipStore'
 import { useGameStore } from '../../store/gameStore'
@@ -13,13 +13,16 @@ import { ClipCaptureSources, type CaptureSource } from './ClipCaptureSources'
 import { ClipMicMeter } from './ClipMicMeter'
 import { ClipMicrophoneStatus } from './ClipMicrophoneStatus'
 import { ClipAutoSettings } from './ClipAutoSettings'
+import { ClipToastPositionSelect } from './ClipToastPositionSelect'
+import { persistAppSettings } from '../../services/settingsPersistence'
 import { useMicrophoneInputs } from '../../hooks/useMicrophoneInputs'
 import { microphoneError } from '../../services/microphoneDevices'
 import type { ClipSettings } from '../../types/game'
+import { DEFAULT_SCREENSHOT_HOTKEY } from '../../types/screenshot'
 import {captureErrorMessage} from '../../services/captureErrors'
 import './clip-settings.css'
 
-type Tab = 'capture' | 'autoclip' | 'screen' | 'video' | 'audio' | 'hotkeys' | 'storage'
+type Tab = 'capture' | 'autoclip' | 'screen' | 'video' | 'audio' | 'hotkeys' | 'screenshots' | 'storage'
 
 export function ClipSettingsPanel({ onBack }: { onBack?: () => void }) {
   const { language, locale } = useTranslation()
@@ -31,21 +34,31 @@ export function ClipSettingsPanel({ onBack }: { onBack?: () => void }) {
   const captureStatus = useClipStore(state => state.captureStatus)
   const isReplayBufferActive = useClipStore(state => state.isReplayBufferActive)
   const toastColor = useGameStore(state => state.settings.overlayClipToastColor || '#ff6600')
+  const toastPosition = useGameStore(state => state.settings.overlayClipToastPosition)
+  const screenshotHotkey = useGameStore(state => state.settings.screenshotHotkey ?? DEFAULT_SCREENSHOT_HOTKEY)
+  const [registeredScreenshotHotkey, setRegisteredScreenshotHotkey] = useState<string>()
   const [activeTab, setActiveTab] = useState<Tab>('capture')
+  const showScreenshotShortcuts = activeTab === 'screenshots' || activeTab === 'hotkeys'
   const [sources, setSources] = useState<CaptureSource[]>([])
   const [hardwareVersion, setHardwareVersion] = useState(0)
   const [loadingScreens, setLoadingScreens] = useState(false)
   const [deviceError, setDeviceError] = useState('')
-  const [recordingKey, setRecordingKey] = useState(false)
+  const [recordingKey, setRecordingKey] = useState<'clip' | 'screenshot' | false>(false)
   const [choosingFolder, setChoosingFolder] = useState(false)
   const contentScroll = useRef<HTMLDivElement>(null)
   const keyButton = useRef<HTMLButtonElement>(null)
+  const screenshotKeyButton = useRef<HTMLButtonElement>(null)
   const microphones = useMicrophoneInputs(activeTab === 'audio' || activeTab === 'hotkeys', hardwareVersion)
   const loadingDevices = loadingScreens || microphones.loading
   const diskUsage = useMemo(() => clipBytes(clips.reduce((sum, clip) => sum + (clip.fileSize || 0), 0), locale), [clips, locale])
   const notifyError = useCallback((reason: unknown) => {
     sendAppNotification({ title: de ? 'Aktion fehlgeschlagen' : 'Action failed', body: reason instanceof Error ? reason.message : String(reason), type: 'error' })
   }, [de])
+
+  const saveScreenshotHotkey = useCallback(async (hotkey: string) => {
+    await persistAppSettings({ screenshotHotkey: hotkey })
+    setRegisteredScreenshotHotkey(await window.electronAPI?.getScreenshotShortcut?.().catch(() => undefined))
+  }, [])
 
   useLayoutEffect(() => {
     contentScroll.current?.scrollTo({ top: 0 })
@@ -69,18 +82,34 @@ export function ClipSettingsPanel({ onBack }: { onBack?: () => void }) {
   }, [activeTab, hardwareVersion])
 
   useEffect(() => {
-    if (!recordingKey || activeTab !== 'hotkeys') return
+    if (!recordingKey || !showScreenshotShortcuts) return
     const listener = (event: KeyboardEvent) => {
       event.preventDefault(); event.stopPropagation()
-      if (event.key === 'Escape') { setRecordingKey(false); keyButton.current?.focus(); return }
+      const button = recordingKey === 'screenshot' ? screenshotKeyButton : keyButton
+      if (event.key === 'Escape') { setRecordingKey(false); button.current?.focus(); return }
       if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key) || event.repeat || event.metaKey) return
       const keys = [event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.shiftKey && 'Shift'].filter(Boolean)
       const key = event.key === ' ' ? 'Space' : event.key === '+' ? 'Plus' : event.key.startsWith('Arrow') ? event.key.slice(5) : event.key.length === 1 ? event.key.toUpperCase() : event.key
-      setSettings({ hotkey: [...keys, key].join('+') }); setRecordingKey(false); keyButton.current?.focus()
+      const hotkey = [...keys, key].join('+')
+      if (recordingKey === 'screenshot') {
+        if (!keys.length && !/^F(?:[1-9]|1\d|2[0-4])$/.test(key)) return
+        void saveScreenshotHotkey(hotkey)
+      } else if (hotkey.toLowerCase() === registeredScreenshotHotkey?.toLowerCase()) {
+        notifyError(de ? 'Dieses Tastenkürzel wird für Screenshots verwendet.' : 'This shortcut is used for screenshots.')
+      } else setSettings({ hotkey })
+      setRecordingKey(false)
+      button.current?.focus()
     }
     window.addEventListener('keydown', listener, true)
     return () => window.removeEventListener('keydown', listener, true)
-  }, [recordingKey, activeTab, setSettings])
+  }, [recordingKey, showScreenshotShortcuts, de, notifyError, registeredScreenshotHotkey, saveScreenshotHotkey, setSettings])
+
+  useEffect(() => {
+    if (!showScreenshotShortcuts) return
+    let active = true
+    void window.electronAPI?.getScreenshotShortcut?.().then(value => { if (active) setRegisteredScreenshotHotkey(value) }).catch(() => {})
+    return () => { active = false }
+  }, [showScreenshotShortcuts])
 
   const tabs = [
     { id: 'capture' as const, label: de ? 'Aufnahme' : 'Capture', title: de ? 'Aufnahme & Replay' : 'Capture & replay', description: de ? 'Lege fest, wann Eclipse aufnimmt und wie lang deine Clips werden.' : 'Choose when Eclipse records and how much gameplay to keep.', icon: Scissors },
@@ -88,6 +117,7 @@ export function ClipSettingsPanel({ onBack }: { onBack?: () => void }) {
     { id: 'audio' as const, label: de ? 'Audio & Mikrofon' : 'Audio & microphone', title: de ? 'Audio & Mikrofon' : 'Audio & microphone', description: de ? 'Passe Desktop-Ton und Mikrofon getrennt an.' : 'Adjust desktop sound and microphone separately.', icon: Mic },
     { id: 'screen' as const, label: de ? 'Bildschirm' : 'Display', title: de ? 'Aufnahmequelle' : 'Capture source', description: de ? 'Wähle einen Monitor oder ein einzelnes Fenster.' : 'Choose a monitor or an individual window.', icon: Monitor },
     { id: 'hotkeys' as const, label: de ? 'Tastenkürzel' : 'Shortcuts', title: de ? 'Tastenkürzel & Sprache' : 'Shortcuts & voice', description: de ? 'Speichere Momente per Tastendruck oder Sprachbefehl.' : 'Save moments with a key combination or voice command.', icon: Keyboard },
+    { id: 'screenshots' as const, label: 'Screenshots', title: 'Screenshots', description: de ? 'Lege fest, mit welcher Tastenkombination du Screenshots aufnimmst.' : 'Choose the keyboard shortcut you use to take screenshots.', icon: Camera },
     { id: 'autoclip' as const, label: de ? 'Automatische Clips' : 'Automatic clips', title: de ? 'Automatische Clips' : 'Automatic clips', description: de ? 'Eigene Highlights über lokale Spielschnittstellen speichern. Klappe ein Spiel auf, um Ereignisse und Verbindung einzustellen.' : 'Save your highlights through local game interfaces. Expand a game to configure events and its connection.', icon: SlidersHorizontal },
     { id: 'storage' as const, label: de ? 'Speicher' : 'Storage', title: de ? 'Speicher & Dateien' : 'Storage & files', description: de ? 'Verwalte den Speicherort deiner Clips.' : 'Manage where your clips are saved.', icon: FolderOpen },
   ]
@@ -148,10 +178,13 @@ export function ClipSettingsPanel({ onBack }: { onBack?: () => void }) {
               <Toggle id="clip-setting-toast" title={de ? 'Benachrichtigung im Spiel' : 'In-game notification'} description={de ? 'Zeigt kurz an, wenn ein Clip gespeichert wurde.' : 'Briefly confirms when a clip has been saved.'} checked={settings.notifyOnClip !== false} onChange={() => { const enabled = settings.notifyOnClip === false; setSettings({ notifyOnClip: enabled }); setToast({ overlayClipNotification: enabled }) }} />
               <Toggle title={de ? 'Bestätigungston' : 'Confirmation sound'} checked={settings.playSoundOnClip !== false} onChange={() => setSettings({ playSoundOnClip: settings.playSoundOnClip === false })} />
               {settings.notifyOnClip !== false && <>
+                <Row title="Position">
+                  <div className="clip-settings-select"><ClipToastPositionSelect language={language} value={toastPosition} onChange={position => { void persistAppSettings({ overlayClipToastPosition: position }) }}/></div>
+                </Row>
                 <Row title={de ? 'Akzentfarbe' : 'Accent color'}>
                   <div className="clip-settings-swatches">{[['#ff6600', 'Orange'], ['#76b900', de ? 'Grün' : 'Green'], ['#00d2ff', 'Cyan'], ['#a855f7', de ? 'Lila' : 'Purple'], ['#ef4444', de ? 'Rot' : 'Red'], ['#ec4899', 'Pink'], ['#f59e0b', 'Gold'], ['#ffffff', de ? 'Weiß' : 'White']].map(([color, label]) => <button type="button" key={color} style={{ '--swatch': color } as CSSProperties} aria-label={label} title={label} aria-pressed={toastColor.toLowerCase() === color} onClick={() => setToast({ overlayClipToastColor: color })}>{toastColor.toLowerCase() === color && <Check size={11} />}</button>)}</div>
                 </Row>
-                <Row title={de ? 'Vorschau' : 'Preview'}><button type="button" className="clip-settings-button" id="clip-setting-preview-toast" onClick={() => void window.electronAPI?.showClipToast?.({ id: Date.now(), title: de ? 'Highlight' : 'Highlight', gameTitle: 'Eclipse', duration: 30, timestamp: Date.now(), language, color: toastColor })}><Play size={12} />{de ? 'Auf Bildschirm testen' : 'Test on screen'}</button></Row>
+                <Row title={de ? 'Vorschau' : 'Preview'}><button type="button" className="clip-settings-button" id="clip-setting-preview-toast" onClick={() => void window.electronAPI?.showClipToast?.({ id: Date.now(), title: 'Highlight', gameTitle: 'Eclipse', duration: 30, timestamp: Date.now(), language, color: toastColor, position: toastPosition })}><Play size={12} />{de ? 'Auf Bildschirm testen' : 'Test on screen'}</button></Row>
               </>}
             </Group>
           </>}
@@ -200,17 +233,30 @@ export function ClipSettingsPanel({ onBack }: { onBack?: () => void }) {
             <Group title={de ? 'Automatischer Start' : 'Automatic start'}><Toggle title={de ? 'Beim Start von Eclipse aufnehmen' : 'Start with Eclipse'} checked={!!settings.screenRecordingOnAppStart} onChange={() => setSettings({ screenRecordingOnAppStart: !settings.screenRecordingOnAppStart })} /></Group>
           </>}
 
-          {activeTab === 'hotkeys' && <>
+          {activeTab === 'hotkeys' &&
             <Group title={de ? 'Clip speichern' : 'Save clip'}>
               <Row title={de ? 'Aktuelles Tastenkürzel' : 'Current shortcut'} description={de ? 'Speichert den Replay-Buffer auch außerhalb von Eclipse.' : 'Saves the replay buffer even when Eclipse is not in focus.'}><kbd className="clip-settings-hotkey">{settings.hotkey || 'F8'}</kbd></Row>
-              <Row title={de ? 'Schnellauswahl' : 'Quick selection'}><Choices id="clip-setting-hotkey-presets" label={de ? 'Tastenkürzel' : 'Shortcut'} value={settings.hotkey || 'F8'} options={['F8', 'F9', 'F10', 'Alt+C'].map(value => ({ value, label: value }))} onChange={value => { setRecordingKey(false); setSettings({ hotkey: value }) }} /></Row>
-              <Row title={de ? 'Eigene Kombination' : 'Custom combination'} description={recordingKey ? (de ? 'Drücke die gewünschte Kombination. Escape bricht ab.' : 'Press your combination. Escape cancels.') : undefined}><button ref={keyButton} type="button" id="clip-setting-custom-hotkey" className="clip-settings-button" aria-pressed={recordingKey} onClick={() => setRecordingKey(value => !value)}><Keyboard size={14} />{recordingKey ? (de ? 'Warte auf Eingabe…' : 'Waiting for input…') : (de ? 'Tastenkürzel ändern' : 'Change shortcut')}</button></Row>
+              <Row title={de ? 'Schnellauswahl' : 'Quick selection'}><Choices id="clip-setting-hotkey-presets" label={de ? 'Tastenkürzel' : 'Shortcut'} value={settings.hotkey || 'F8'} options={['F8', 'F9', 'F10', 'Alt+C'].filter(value => value.toLowerCase() !== registeredScreenshotHotkey?.toLowerCase()).map(value => ({ value, label: value }))} onChange={value => { setRecordingKey(false); setSettings({ hotkey: value }) }} /></Row>
+              <Row title={de ? 'Eigene Kombination' : 'Custom combination'} description={recordingKey === 'clip' ? (de ? 'Drücke die gewünschte Kombination. Escape bricht ab.' : 'Press your combination. Escape cancels.') : undefined}><button ref={keyButton} type="button" id="clip-setting-custom-hotkey" className="clip-settings-button" aria-pressed={recordingKey === 'clip'} onClick={() => setRecordingKey(value => value === 'clip' ? false : 'clip')}><Keyboard size={14} />{recordingKey === 'clip' ? (de ? 'Warte auf Eingabe…' : 'Waiting for input…') : (de ? 'Tastenkürzel ändern' : 'Change shortcut')}</button></Row>
             </Group>
+          }
+          {showScreenshotShortcuts &&
+            <Group title={de ? 'Screenshot aufnehmen' : 'Take a screenshot'} description={de ? 'Speichert die ausgewählte Aufnahmequelle als PNG im Ordner „Screenshots“.' : 'Saves the selected capture source as a PNG in the Screenshots folder.'}>
+              <Row title={de ? 'Aktuelles Tastenkürzel' : 'Current shortcut'} description={screenshotHotkey && registeredScreenshotHotkey === '' ? (de ? 'Das Tastenkürzel ist derzeit nicht verfügbar. Wähle eine andere Kombination.' : 'This shortcut is currently unavailable. Choose a different combination.') : undefined}>
+                <kbd className="clip-settings-hotkey">{screenshotHotkey || (de ? 'Aus' : 'Off')}</kbd>
+              </Row>
+              <Row title={de ? 'Eigene Kombination' : 'Custom combination'} description={recordingKey === 'screenshot' ? (de ? 'Drücke eine Funktionstaste oder eine Kombination. Escape bricht ab.' : 'Press a function key or a combination. Escape cancels.') : undefined}>
+                <button ref={screenshotKeyButton} type="button" id="clip-setting-screenshot-hotkey" className="clip-settings-button" aria-pressed={recordingKey === 'screenshot'} onClick={() => setRecordingKey(value => value === 'screenshot' ? false : 'screenshot')}><Keyboard size={14}/>{recordingKey === 'screenshot' ? (de ? 'Warte auf Eingabe…' : 'Waiting for input…') : (de ? 'Tastenkürzel ändern' : 'Change shortcut')}</button>
+              </Row>
+              <Row title={de ? 'Standard oder aus' : 'Default or off'}><Choices id="clip-setting-screenshot-hotkey-presets" label={de ? 'Screenshot-Tastenkürzel' : 'Screenshot shortcut'} value={screenshotHotkey} options={[{ value: DEFAULT_SCREENSHOT_HOTKEY, label: DEFAULT_SCREENSHOT_HOTKEY }, { value: '', label: de ? 'Aus' : 'Off' }]} onChange={value => { setRecordingKey(false); void saveScreenshotHotkey(value) }}/></Row>
+            </Group>
+          }
+          {activeTab === 'hotkeys' &&
             <Group title={de ? 'Sprachbefehl' : 'Voice command'} description={de ? 'Experimentell. Benötigt Mikrofonzugriff und einen aktiven Replay-Buffer.' : 'Experimental. Requires microphone access and an active replay buffer.'}>
               <Toggle id="clip-setting-voice" title={de ? 'Clips per Sprache speichern' : 'Save clips by voice'} checked={!!settings.voiceCaptureEnabled} onChange={() => setSettings({ voiceCaptureEnabled: !settings.voiceCaptureEnabled })} />
               {settings.voiceCaptureEnabled && <><Select title={de ? 'Befehl' : 'Command'} id="clip-setting-voice-phrase" value={settings.voiceCapturePhrase || 'clip that'} options={voiceOptions} onChange={value => setSettings({ voiceCapturePhrase: value })} /><Select title={de ? 'Mikrofon' : 'Microphone'} value={micId} options={micOptions} onChange={value => setSettings({ micDeviceId: value })} /></>}
             </Group>
-          </>}
+          }
 
           {activeTab === 'autoclip' && <ClipAutoSettings settings={settings} setSettings={setSettings} de={de} onHotkeys={()=>setActiveTab('hotkeys')}/>}
 

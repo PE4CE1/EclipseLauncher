@@ -9,6 +9,31 @@ export function friendsWindowOptions(preload:string, icon?:string):BrowserWindow
   }
 }
 
+type FriendsWindowHost = Pick<import('electron').BrowserWindow,
+  'webContents' | 'isDestroyed' | 'isMinimized' | 'isVisible' | 'restore' | 'show' | 'focus' | 'destroy'>
+
+export function createFriendsWindowReveal(host: FriendsWindowHost) {
+  let rendered = false
+  const open = () => {
+    if (!rendered || host.isDestroyed()) return
+    if (host.isMinimized()) host.restore()
+    if (!host.isVisible()) host.show()
+    host.focus()
+  }
+  return {
+    open,
+    ready(sender: unknown) {
+      if (rendered || host.isDestroyed() || sender !== host.webContents) return false
+      rendered = true
+      open()
+      return true
+    },
+    abort() {
+      if (!rendered && !host.isDestroyed()) host.destroy()
+    },
+  }
+}
+
 interface DialogHost {
   isDestroyed():boolean
   isMinimized():boolean

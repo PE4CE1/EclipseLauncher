@@ -1,6 +1,7 @@
-@keyframes scene-arrive { from { opacity: .35; } to { opacity: 1; } }
 @keyframes hero-copy-arrive { from { opacity: .15; } to { opacity: 1; } }
-.game-detail-modal-overlay { animation: scene-arrive 280ms cubic-bezier(.22,.61,.36,1); }
+.launcher-shell[data-atmosphere] .game-detail-modal-overlay { background-color: rgb(7 8 10 / .38); }
+.launcher-shell[data-atmosphere] .game-detail-hero { background-color: transparent; }
+.game-detail-panel { background: rgb(255 255 255 / .018); border: 1px solid rgb(255 255 255 / .075); }
 .hero-copy { animation: hero-copy-arrive 240ms cubic-bezier(.22,.61,.36,1); }
 .home-view, .game-detail-scroll, .settings-scroll, .view-scroll {
   scrollbar-gutter: stable;
@@ -54,6 +55,6 @@
   .game-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 24px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .game-detail-modal-overlay, .hero-copy { animation: none; }
+  .hero-copy { animation: none; }
   .game-title-slot > h1, .game-title-slot > img { transition: none; }
 }

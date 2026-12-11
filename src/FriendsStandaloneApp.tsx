@@ -1,23 +1,16 @@
 import React, { useEffect } from 'react'
 import { FriendsWindow } from './components/friends/FriendsWindow'
-import { useUIStore } from './store/uiStore'
 import { initFriendsWindowSocial } from './services/socialService'
 import { useGameStore } from './store/gameStore'
 
 export const FriendsStandaloneApp: React.FC = () => {
-  const { setIsFriendsOpen } = useUIStore()
-
-  // Always keep it open in the standalone window
   useEffect(() => {
-    setIsFriendsOpen(true)
-    
-    // Add global transparent background so window shows correctly
-    document.documentElement.style.background = 'transparent'
-    document.body.style.background = 'transparent'
-    document.body.style.overflow = 'hidden'
-    const root = document.getElementById('root')
-    if (root) root.style.background = 'transparent'
-  }, [setIsFriendsOpen])
+    // Give the committed panel a frame before asking Electron to reveal the window.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => window.electronAPI?.friendsWindowReady?.())
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
 
   useEffect(() => {
     const previous = useGameStore.persist.getOptions().storage

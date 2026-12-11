@@ -66,7 +66,7 @@ export function initClipSharing(render:(payload:ClipExportRequest,file:string)=>
     busy=true;let file:string|undefined
     try{
       const request=validate(payload)
-      const extension=path.extname(request.filePath).toLowerCase()==='.webm'&&fs.statSync(request.filePath).size<=DISCORD_FILE_LIMIT_BYTES?'.webm':'.mp4'
+      const extension=!request.watermark&&!request.outro&&path.extname(request.filePath).toLowerCase()==='.webm'&&fs.statSync(request.filePath).size<=DISCORD_FILE_LIMIT_BYTES?'.webm':'.mp4'
       file=temporary('discord',extension);await render({...request,maxBytes:DISCORD_FILE_LIMIT_BYTES},file)
       const bytes=fs.statSync(file).size
       if(bytes<=0||bytes>DISCORD_FILE_LIMIT_BYTES)throw new Error('The Discord file exceeds the 20 MB limit')

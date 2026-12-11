@@ -1,37 +1,40 @@
 import { Select } from '../shared/Select'
-import { useState, useEffect, useLayoutEffect, useRef, useId } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useId, lazy, Suspense } from 'react'
 import { persistAppSettings } from '../../services/settingsPersistence'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   User, RefreshCw, Zap, Shield, ShieldCheck,
   Settings as SettingsIcon, Download, Bell, Gamepad2,
-  Link, Monitor, Check, Plus, Loader2, Folder, Volume2,
-  Paintbrush, ExternalLink, Trash2, Power, RotateCcw, Film, HardDrive, Puzzle,
+  Link, Monitor, Check, Loader2, Folder, Volume2,
+  Paintbrush, RotateCcw, Film, HardDrive, Puzzle,
   Boxes, Activity,
 } from 'lucide-react'
 import { useGameStore } from '../../store/gameStore'
 import { useUIStore } from '../../store/uiStore'
-import { useThemeStore } from '../../store/themeStore'
 import { useScanner } from '../../hooks/useScanner'
-import { useSourceStore } from '../../store/sourceStore'
-import { SourceConnection } from './SourceConnection'
+import type { DownloadSourcesDraft } from './DownloadSourcesSettings'
 import { useTranslation } from '../../hooks/useTranslation'
-import { GameplayOverlayTab } from './GameplayOverlayTab'
 import { AccountProtection } from './AccountProtection'
 import { StartupStatus } from './StartupStatus'
 import { AppModeControl } from './AppModeControl'
 import { QuickAccessSettings } from './QuickAccessSettings'
-import { ClipSettingsPanel } from '../clips/ClipSettingsPanel'
-import { StorageManagerView } from '../storage/StorageManagerView'
-import { PluginsSettingsTab } from './PluginsSettingsTab'
-import { AddonsSettingsTab } from './AddonsSettingsTab'
-import { fetchSteamUserProfile } from '../../services/steamService'
+import { SettingsRange } from '../clips/ClipSettingsControls'
+import { LocalSteamProfile } from '../profile/LocalSteamProfile'
 import { sendAppNotification } from '../../services/notificationService'
 import { ChatNotificationSettings } from './ChatNotificationSettings'
-import { playNotificationChime, playNotificationSound, getSoundPresets } from '../../services/soundService'
+import { AppearanceSettings } from './AppearanceSettings'
+import { playNotificationSound, getNotificationSoundPresetId, getNotificationVolume, getSoundPresets } from '../../services/soundService'
 import { SceneTransition } from '../shared/SceneTransition'
 import './settings-surfaces.css'
 import type { AppSettings } from '../../types/game'
+
+const GameplayOverlayTab = lazy(() => import('./GameplayOverlayTab').then(module => ({ default: module.GameplayOverlayTab })))
+const ClipSettingsPanel = lazy(() => import('../clips/ClipSettingsPanel').then(module => ({ default: module.ClipSettingsPanel })))
+const StorageManagerView = lazy(() => import('../storage/StorageManagerView').then(module => ({ default: module.StorageManagerView })))
+const PluginsSettingsTab = lazy(() => import('./PluginsSettingsTab').then(module => ({ default: module.PluginsSettingsTab })))
+const AddonsSettingsTab = lazy(() => import('./AddonsSettingsTab').then(module => ({ default: module.AddonsSettingsTab })))
+const VoiceEffectsSettings = lazy(() => import('./VoiceEffectsSettings').then(module => ({ default: module.VoiceEffectsSettings })))
+const DownloadSourcesSettings = lazy(() => import('./DownloadSourcesSettings').then(module => ({ default: module.DownloadSourcesSettings })))
 
 const CleanCheckbox = ({ checked, onChange, label, description, rightElement }: { checked: boolean; onChange: () => void; label: string; description?: string; rightElement?: React.ReactNode }) => {
   const descriptionId = useId()
@@ -61,15 +64,15 @@ export function SettingsView() {
   }, [activeSettingsTab])
   const isSteamMonitorOpen = useUIStore(s => s.isSteamMonitorOpen)
   const toggleSteamMonitor = useUIStore(s => s.toggleSteamMonitor)
-  const { installedThemes, activeThemeId, toggleTheme, deleteTheme, setActiveTheme } = useThemeStore()
   const { scan } = useScanner()
-  const { sources, syncAll, addSource, addRawSource, removeAllSources } = useSourceStore()
   const { t, language } = useTranslation()
 
   const de = language === 'de'
+  const loadingPanel = <p className="py-4 text-sm text-white/50" role="status">{de ? 'Wird geladen …' : 'Loading…'}</p>
   const groups = [
     { label: de ? 'Launcher' : 'Launcher', tabs: [
-      { id: 'general', label: t('general'), icon: SettingsIcon, description: de ? 'Sprache, Startverhalten und das Aussehen von Eclipse.' : 'Language, startup behavior and the look of Eclipse.' },
+      { id: 'general', label: t('general'), icon: SettingsIcon, description: de ? 'Sprache, Startverhalten und Verknüpfungen.' : 'Language, startup behavior and shortcuts.' },
+      { id: 'appearance', label: t('appearance'), icon: Paintbrush, description: de ? 'Farben, Layout und Hintergrund anpassen.' : 'Customize colors, layout and background.' },
       { id: 'downloads', label: t('downloads'), icon: Download, description: de ? 'Speicherorte, Quellen und Optionen für deine Downloads.' : 'Folders, sources and options for your downloads.' },
       { id: 'storage', label: t('storage'), icon: HardDrive, description: de ? 'Laufwerke und installierte Spiele im Überblick.' : 'Manage your drives and installed games.' },
       { id: 'notifications', label: t('notificationsTab'), icon: Bell, description: de ? 'Wähle, welche Hinweise du sehen und hören möchtest.' : 'Choose which alerts you want to see and hear.' },
@@ -78,7 +81,7 @@ export function SettingsView() {
       { id: 'gameplay', label: t('gameplay'), icon: Gamepad2, description: de ? 'Deine Anzeigen im Spiel – genau so, wie du sie brauchst.' : 'Set up the information you see while playing.' },
       { id: 'clips', label: 'Clips', icon: Film, description: de ? 'Aufnahme, Audio und Tastenkürzel für deine Highlights.' : 'Recording, audio and shortcuts for your highlights.' },
       { id: 'integrations', label: t('integrations'), icon: Link, description: de ? 'Verbinde Eclipse mit deinen anderen Apps.' : 'Connect Eclipse with your other apps.' },
-      { id: 'system', label: t('system'), icon: Monitor, description: de ? 'Hintergrundbeleuchtung, Darstellung und Systemressourcen.' : 'Background lighting, rendering and system resources.' },
+      { id: 'system', label: t('system'), icon: Monitor, description: de ? 'Grafikbeschleunigung und Systemressourcen.' : 'Graphics acceleration and system resources.' },
     ] },
     { label: de ? 'Konto' : 'Account', tabs: [
       { id: 'profile', label: t('profileSettings'), icon: User, description: de ? 'Steam-Profil, Privatsphäre und Kontoschutz.' : 'Your Steam profile, privacy and account protection.' },
@@ -88,11 +91,10 @@ export function SettingsView() {
       { id: 'addons', label: 'Add-ons', icon: Boxes, description: de ? 'Zusätzliche Funktionen für deinen Launcher.' : 'Additional features for your launcher.' },
     ] },
   ]
-  const currentTab = groups.flatMap(group => group.tabs).find(tab => tab.id === activeSettingsTab) || groups[0].tabs[0]
+  const selectedTab = groups.flatMap(group => group.tabs).find(tab => tab.id === activeSettingsTab)
+  const currentTab = selectedTab ?? groups[0].tabs[0]
 
-  const [newSourceUrl, setNewSourceUrl] = useState('')
-  const [showAddSource, setShowAddSource] = useState(false)
-  const [importingSources, setImportingSources] = useState(false)
+  const [sourceDraft, setSourceDraft] = useState<DownloadSourcesDraft>({ input: '', open: false, importing: false })
   const [isCleaningRam, setIsCleaningRam] = useState(false)
 
   const [detectedVpns, setDetectedVpns] = useState<Array<{ id: string; name: string; isRunning: boolean; isConnected: boolean }>>([])
@@ -153,38 +155,6 @@ export function SettingsView() {
     }
   }
 
-  async function handleAddSource() {
-    if (!newSourceUrl || importingSources) return
-    const input = newSourceUrl.trim()
-    setImportingSources(true)
-    try {
-      if (input.startsWith('{')) {
-        await addRawSource(input)
-        showNotification(language === 'de' ? 'Lokale JSON-Quelle hinzugefügt' : 'Local JSON source added', 'success')
-      } else {
-        await addSource(input)
-      }
-      setNewSourceUrl('')
-      setShowAddSource(false)
-    } catch (e: any) {
-      showNotification(language === 'de' ? 'Fehler: ' + e.message : 'Error: ' + e.message, 'error')
-    } finally { setImportingSources(false) }
-  }
-
-  async function handleImportFile() {
-    if (!window.electronAPI?.selectJSONFile) return
-    try {
-      const content = await window.electronAPI.selectJSONFile()
-      if (content) {
-        await addRawSource(content)
-        showNotification(language === 'de' ? 'Datei-Quelle importiert' : 'File source imported', 'success')
-        setShowAddSource(false)
-      }
-    } catch (e: any) {
-      showNotification(language === 'de' ? 'Fehler beim Importieren: ' + e.message : 'Import Error: ' + e.message, 'error')
-    }
-  }
-
   return (
     <div className="settings-view launcher-page-surface h-full flex text-hub-text bg-hub-base">
 
@@ -204,11 +174,12 @@ export function SettingsView() {
       </aside>
 
       <div ref={contentScroll} className="settings-scroll" data-settings-page={activeSettingsTab}>
-        <SceneTransition sceneKey={activeSettingsTab} data-settings-scene={activeSettingsTab} className="settings-content">
+        <SceneTransition sceneKey={activeSettingsTab} enabled={activeSettingsTab !== 'appearance'} data-settings-scene={activeSettingsTab} className="settings-content">
           <header className="settings-page-heading">
             <div><p>{t('settings')}</p><h1>{currentTab.label}</h1><span>{currentTab.description}</span></div>
           </header>
           <div className="settings-content-body">
+          <Suspense fallback={loadingPanel}>
           {activeSettingsTab === 'general' && (
             <div className="space-y-8">
 
@@ -380,139 +351,10 @@ export function SettingsView() {
                 </div>
               </section>
 
-              <hr className="border-white/[0.08]" />
-
-              <section>
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <h2 className="text-lg font-bold text-white tracking-tight">{t('appearance')}</h2>
-                    <p className="text-xs text-white/50 mt-0.5">
-                      {language === 'de'
-                        ? 'Passe das Design von Eclipse Launcher mit Themes aus dem Web Store an.'
-                        : 'Customize Eclipse Launcher styling with themes from the Web Store.'}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        const url = 'https://eclipselauncher.pages.dev/#/themes'
-                        if (window.electronAPI?.openUrl) {
-                          window.electronAPI.openUrl(url)
-                        } else {
-                          window.open(url, '_blank')
-                        }
-                      }}
-                      className="px-3.5 py-1.5 bg-white text-black hover:bg-white/90 rounded-lg text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <ExternalLink size={13} />
-                      <span>{t('webStore')}</span>
-                    </button>
-                    {activeThemeId && (
-                      <button
-                        onClick={() => setActiveTheme(null)}
-                        className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
-                        title={language === 'de' ? 'Auf Standard-Eclipse zurücksetzen' : 'Reset to Default Eclipse'}
-                      >
-                        <RotateCcw size={12} />
-                        <span>{language === 'de' ? 'Standard' : 'Default'}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {installedThemes.length === 0 ? (
-                  <div className="p-8 border border-white/10 border-dashed rounded-xl text-center flex flex-col items-center justify-center gap-3 bg-white/[0.01]">
-                    <div className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center text-white/40">
-                      <Paintbrush size={18} />
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium text-white/80">{t('noThemes')}</p>
-                      <p className="text-xs text-white/40 mt-1 max-w-sm">
-                        {language === 'de'
-                          ? 'Besuche den Web Store, um Themes mit 1-Klick direkt in deinen Launcher zu importieren.'
-                          : 'Visit the Web Store to 1-click import custom themes directly into your launcher.'}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => {
-                        const url = 'https://eclipselauncher.pages.dev/#/themes'
-                        if (window.electronAPI?.openUrl) {
-                          window.electronAPI.openUrl(url)
-                        } else {
-                          window.open(url, '_blank')
-                        }
-                      }}
-                      className="mt-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold flex items-center gap-2 cursor-pointer transition-all border border-white/10"
-                    >
-                      <ExternalLink size={13} />
-                      <span>{language === 'de' ? 'Themes im Web Store durchsuchen' : 'Browse Themes in Web Store'}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {installedThemes.map((theme) => {
-                      const isActive = activeThemeId === theme.id
-                      return (
-                        <div
-                          key={theme.id}
-                          className={`settings-glass-card p-3.5 rounded-xl border transition-all flex items-center justify-between ${
-                            isActive
-                              ? 'bg-white/[0.06] border-white/30 shadow-[0_0_20px_rgba(255,255,255,0.04)]'
-                              : 'bg-white/[0.02] border-white/10 hover:border-white/20'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3.5 min-w-0 flex-1 pr-3">
-                            <div
-                              className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 border border-white/20 shadow-inner"
-                              style={{ backgroundColor: theme.accentColor || '#ffffff' }}
-                            >
-                              <Paintbrush size={15} className="mix-blend-difference text-white" />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <h4 className="text-sm font-bold text-white truncate">{theme.name}</h4>
-                                {isActive && (
-                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-white text-black uppercase tracking-wider flex-shrink-0">
-                                    {language === 'de' ? 'Aktiv' : 'Active'}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-2 text-[11px] text-white/50 mt-0.5 truncate">
-                                <span>by {theme.author || 'Eclipse Community'}</span>
-                                {theme.description && <span className="truncate">• {theme.description}</span>}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 flex-shrink-0">
-                            <button
-                              onClick={() => toggleTheme(theme.id)}
-                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                                isActive
-                                  ? 'bg-white text-black hover:bg-white/90 shadow-sm'
-                                  : 'bg-white/10 text-white/80 hover:text-white hover:bg-white/20'
-                              }`}
-                            >
-                              <Power size={12} />
-                              <span>{isActive ? (language === 'de' ? 'Deaktivieren' : 'Disable') : (language === 'de' ? 'Aktivieren' : 'Enable')}</span>
-                            </button>
-
-                            <button
-                              onClick={() => deleteTheme(theme.id)}
-                              className="p-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 transition-colors cursor-pointer"
-                              title={language === 'de' ? 'Theme löschen' : 'Delete Theme'}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </section>
             </div>
           )}
+
+          {activeSettingsTab === 'appearance' && <AppearanceSettings />}
 
           {activeSettingsTab === 'clips' && (
             <div className="settings-clips-embedded">
@@ -833,115 +675,9 @@ export function SettingsView() {
 
               <hr className="border-white/[0.08]" />
 
-              {/* Download sources */}
-              <section className="settings-sources">
-                <div className="settings-sources-header">
-                  <div>
-                    <h2>{de ? 'Download-Quellen' : 'Download sources'}</h2>
-                    <p>{de ? 'Verwalte die Kataloge für deine verfügbaren Downloads.' : 'Manage the catalogs used to find available downloads.'}</p>
-                  </div>
-                  <div className="settings-sources-actions">
-                    <button type="button" onClick={() => { const url = 'https://eclipselauncher.pages.dev/#/downloads'; if (window.electronAPI?.openUrl) void window.electronAPI.openUrl(url); else window.open(url, '_blank', 'noopener,noreferrer') }}><ExternalLink size={13} />{de ? 'Quellen entdecken' : 'Browse sources'}</button>
-                    {sources.length > 0 && <>
-                      <button type="button" disabled={sources.some(source => source.status === 'syncing')} onClick={() => { void syncAll() }}><RefreshCw size={13} className={sources.some(source => source.status === 'syncing') ? 'animate-spin' : ''} />{de ? 'Alle synchronisieren' : 'Sync all'}</button>
-                      <button type="button" className="settings-source-remove-all" onClick={() => removeAllSources()} aria-label={t('removeAllSources')} title={t('removeAllSources')}><Trash2 size={14} /></button>
-                    </>}
-                  </div>
-                </div>
-                <div className="settings-source-list">
-                  {sources.length === 0 && !showAddSource && (
-                    <div className="settings-glass-card bg-white/[0.02] border border-white/10 rounded-2xl p-6 text-center space-y-3">
-                      <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 mx-auto flex items-center justify-center text-white/60">
-                        <Download size={18} />
-                      </div>
-                      <div>
-                        <h3 className="text-sm font-bold text-white">
-                          {language === 'de' ? 'Keine Download-Quellen hinterlegt' : 'No Download Sources Configured'}
-                        </h3>
-                        <p className="text-xs text-hub-muted mt-1 max-w-md mx-auto leading-relaxed">
-                          {language === 'de'
-                            ? 'Hole dir geprüfte Download-Quellen aus dem offiziellen Eclipse Web Store oder füge eigene JSON-Links ein.'
-                            : 'Get verified download sources from the official Eclipse Web Store or add your custom JSON links.'}
-                        </p>
-                      </div>
-                      <div className="flex items-center justify-center gap-2.5 pt-1">
-                        <button
-                          onClick={() => {
-                            const url = 'https://eclipselauncher.pages.dev/#/downloads'
-                            if (window.electronAPI?.openUrl) {
-                              window.electronAPI.openUrl(url)
-                            } else {
-                              window.open(url, '_blank')
-                            }
-                          }}
-                          className="px-4 py-2 bg-white text-black hover:bg-white/90 text-xs font-semibold rounded-xl transition-all flex items-center gap-2 shadow-sm cursor-pointer"
-                        >
-                          <ExternalLink size={13} className="text-black" />
-                          {language === 'de' ? 'Quellen im Web Store finden' : 'Browse Sources in Web Store'}
-                        </button>
-                        <button
-                          onClick={() => setShowAddSource(true)}
-                          className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white border border-white/10 text-xs font-semibold rounded-xl transition-all flex items-center gap-2 cursor-pointer"
-                        >
-                          <Plus size={14} />
-                          {language === 'de' ? 'Manuell hinzufügen' : 'Add Manually'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {sources.map(source => (
-                    <div key={source.url} className="settings-source-row">
-                      <div className="settings-source-heading">
-                        <div className="settings-source-name">
-                          <h3>{source.name}</h3>
-                          <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full border ${
-                            source.status === 'up_to_date' ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' :
-                            source.status === 'syncing' ? 'bg-indigo-500/10 text-indigo-300 border-indigo-500/20' :
-                            source.status === 'cached' ? 'bg-amber-500/10 text-amber-300 border-amber-500/20' :
-                            source.status === 'error' ? 'bg-red-500/20 text-red-400 border-red-500/30' :
-                            'bg-white/5 text-white/50 border-white/10'
-                          }`}>
-                            {source.status === 'up_to_date' ? t('upToDate') :
-                             source.status === 'syncing' ? t('syncing') :
-                             source.status === 'cached' ? (language === 'de' ? 'Im Cache' : 'Cached') :
-                             source.status === 'error' ? t('error') : t('pending')}
-                          </span>
-                        </div>
-                        <span className="settings-source-count">{(source.optionsCount || 0).toLocaleString(de ? 'de-DE' : 'en-US')} <small>{de ? 'Einträge' : 'entries'}</small></span>
-                      </div>
-                      <SourceConnection source={source} language={language} />
-                    </div>
-                  ))}
-
-                  {showAddSource ? (
-                    <div className="settings-glass-card bg-white/[0.02] border border-white/20 rounded-xl p-4 flex flex-wrap gap-2">
-                      <textarea
-                        rows={3}
-                        disabled={importingSources}
-                        aria-label={language === 'de' ? 'Quellen-URLs oder JSON' : 'Source URLs or JSON'}
-                        value={newSourceUrl}
-                        onChange={e => setNewSourceUrl(e.target.value)}
-                        placeholder={language === 'de' ? 'Eine Quellen-URL pro Zeile oder JSON einfügen…' : 'Paste source URLs, one per line, or JSON…'}
-                        className="w-full min-w-0 bg-white/[0.025] border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-white/30 disabled:opacity-60"
-                        autoFocus
-                        onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void handleAddSource() } }}
-                      />
-                      <button disabled={importingSources} onClick={handleAddSource} className="px-4 py-1.5 bg-white text-black hover:bg-white/90 rounded-lg text-xs font-semibold shadow-sm cursor-pointer disabled:opacity-50">{importingSources ? (language === 'de' ? 'Wird importiert…' : 'Importing…') : t('add')}</button>
-                      <button onClick={handleImportFile} className="px-4 py-1.5 bg-hub-base hover:bg-white/10 text-white rounded-lg text-xs font-semibold border border-white/20 cursor-pointer flex items-center gap-1.5">
-                        <Download size={14} />
-                        {language === 'de' ? 'Datei öffnen' : 'Open File'}
-                      </button>
-                      <button onClick={() => setShowAddSource(false)} className="px-4 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold border border-white/10 cursor-pointer">{t('cancel')}</button>
-                    </div>
-                  ) : sources.length > 0 ? (
-                    <button onClick={() => setShowAddSource(true)} className="w-full py-3 bg-hub-surface hover:bg-white/[0.04] border border-white/10 border-dashed rounded-xl flex items-center justify-center gap-2 text-xs font-medium text-hub-muted hover:text-white transition-colors cursor-pointer">
-                      <Plus size={15} />
-                      {t('addSource')}
-                    </button>
-                  ) : null}
-                </div>
-              </section>
+              <Suspense fallback={loadingPanel}>
+                <DownloadSourcesSettings draft={sourceDraft} setDraft={setSourceDraft} />
+              </Suspense>
             </div>
           )}
 
@@ -963,7 +699,7 @@ export function SettingsView() {
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => {
-                        playNotificationSound(settings.notificationSound || 'eclipse_calm')
+                        playNotificationSound(settings.notificationSound, settings.notificationVolume)
                       }}
                       className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition-all border border-white/10 flex items-center gap-2 cursor-pointer"
                     >
@@ -1024,12 +760,16 @@ export function SettingsView() {
                   {/* Sound Effect Presets */}
                   {(settings.soundEffects ?? true) && (
                     <div className="pt-2">
-                      <label className="block text-xs font-semibold text-white/70 uppercase tracking-wider mb-2.5">
+                      <SettingsRange id="notification-volume"
+                        title={language === 'de' ? 'Lautstärke für Benachrichtigungen' : 'Notification volume'}
+                        value={getNotificationVolume(settings.notificationVolume)}
+                        onChange={value => { void persistAppSettings({ notificationVolume: value }) }}/>
+                      <label className="block text-xs font-semibold text-white/70 uppercase tracking-wider mt-3 mb-2.5">
                         {t('soundPresetLabel') || (language === 'de' ? 'Sound-Effekt Preset' : 'Sound Effect Preset')}
                       </label>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {getSoundPresets(language).map((preset) => {
-                          const isSelected = (settings.notificationSound || 'eclipse_calm') === preset.id
+                          const isSelected = getNotificationSoundPresetId(settings.notificationSound) === preset.id
                           return (
                             <div data-selected={isSelected || undefined}
                               key={preset.id}
@@ -1038,7 +778,7 @@ export function SettingsView() {
                                 if (window.electronAPI) {
                                   window.electronAPI.setSettings({ notificationSound: preset.id })
                                 }
-                                playNotificationSound(preset.id)
+                                playNotificationSound(preset.id, settings.notificationVolume)
                               }}
                               className={`settings-glass-card group p-3 rounded-xl border transition-all duration-150 cursor-pointer flex items-center justify-between ${
                                 isSelected
@@ -1055,7 +795,7 @@ export function SettingsView() {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation()
-                                  playNotificationSound(preset.id)
+                                  playNotificationSound(preset.id, settings.notificationVolume)
                                 }}
                                 className="w-7 h-7 rounded-lg bg-white/5 group-hover:bg-white/15 border border-white/10 flex items-center justify-center flex-shrink-0 text-white/70 hover:text-white transition-all cursor-pointer"
                                 aria-label={t('uiSoundPreview')}
@@ -1075,6 +815,7 @@ export function SettingsView() {
 
           {activeSettingsTab === 'integrations' && (
             <div className="space-y-8">
+              <Suspense fallback={null}><VoiceEffectsSettings de={language === 'de'} /></Suspense>
               <section>
                 <h2 className="text-lg font-bold text-white mb-4 tracking-tight">{t('integrations') || 'Discord & Integrations'}</h2>
                 <div className="space-y-4">
@@ -1199,59 +940,7 @@ export function SettingsView() {
               <section>
                 <h2 className="text-lg font-bold text-white mb-4 tracking-tight">{t('profileSettings') || 'Profile Settings'}</h2>
                 <div className="space-y-6">
-                  {/* Steam Sync Section */}
-                  <div className="settings-glass-card bg-white/[0.02] border border-white/10 rounded-xl p-5 relative overflow-hidden">
-                    <h3 className="font-semibold text-white mb-2 flex items-center gap-2"><User size={16} className="text-white"/> {language === 'de' ? 'Steam-Integration' : 'Steam Integration'}</h3>
-                    <p className="text-xs text-hub-muted mb-4">{language === 'de' ? 'Verknüpfe dein Steam-Profil, um Avatar, Benutzernamen, Level und Statistiken automatisch zu synchronisieren.' : 'Link your Steam profile to automatically sync your avatar, username, level, and library stats.'}</p>
-
-                    <label className="block text-[10px] font-semibold text-white/50 uppercase tracking-wider mb-2">{language === 'de' ? 'Steam Profil-URL oder ID' : 'Steam Profile URL or ID'}</label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        placeholder={language === 'de' ? 'https://steamcommunity.com/id/... oder deine SteamID64' : 'https://steamcommunity.com/id/... or your SteamID64'}
-                        aria-label={de ? 'Steam Profil-URL oder ID' : 'Steam Profile URL or ID'}
-                        id="settings-steam-profile-url"
-                        value={settings.steamProfileUrl || ''}
-                        onChange={e => set('steamProfileUrl', e.target.value)}
-                        className="flex-1 bg-white/[0.025] border border-white/10 rounded-lg py-2 px-4 text-xs text-white focus:outline-none focus:border-white/30"
-                      />
-                      <button
-                        onClick={async () => {
-                          if (!settings.steamProfileUrl) return
-
-                          const profile = await fetchSteamUserProfile(settings.steamProfileUrl)
-                          if (profile) {
-
-                            const newSettings = {
-                              username: profile.username,
-                              avatarUrl: profile.avatarFull,
-                              steamAvatarFrameUrl: profile.steamAvatarFrameUrl ?? null,
-                              steamAvatarFrameStaticUrl: profile.steamAvatarFrameStaticUrl ?? null,
-                              steamProfileUrl: settings.steamProfileUrl,
-                              steamLevel: profile.steamLevel ?? 0,
-                              steamGamesCount: profile.steamGamesCount ?? 0,
-                              steamBadgesCount: profile.steamBadgesCount ?? 0,
-                              steamRecentGames: profile.steamRecentGames,
-                              steamFavoriteBadge: profile.steamFavoriteBadge
-                            }
-
-                            persistSettings(newSettings)
-                            if ((window as any).electronAPI?.account?.saveIdentity) {
-                              (window as any).electronAPI.account.saveIdentity({ username: profile.username }).catch(() => {})
-                            }
-                            import('../../services/socialService').then(({ syncMyProfile }) => syncMyProfile().catch(() => {}))
-
-                            showNotification(language === 'de' ? 'Steam-Profil synchronisiert!' : 'Steam profile synced!', 'success')
-                          } else {
-                            showNotification(language === 'de' ? 'Fehler beim Synchronisieren des Steam-Profils.' : 'Failed to sync Steam profile.', 'error')
-                          }
-                        }}
-                        className="px-4 py-2 bg-white text-black hover:bg-white/90 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 whitespace-nowrap shadow-sm hover:scale-[1.01]"
-                      >
-                        <RefreshCw size={13} className="text-black" /> {language === 'de' ? 'Profil synchronisieren' : 'Sync Profile'}
-                      </button>
-                    </div>
-                  </div>
+                  <LocalSteamProfile/>
 
                   {/* Privacy Section */}
                   <div className="settings-glass-card bg-white/[0.02] border border-white/10 rounded-xl p-5 space-y-4">
@@ -1297,65 +986,16 @@ export function SettingsView() {
                     </h2>
                     <p className="text-xs text-white/50">
                       {language === 'de'
-                        ? 'Hintergrundbeleuchtung, Grafikbeschleunigung und Systemressourcen.'
-                        : 'Background lighting, graphics acceleration and system resources.'}
+                        ? 'Grafikbeschleunigung und Systemressourcen.'
+                        : 'Graphics acceleration and system resources.'}
                     </p>
                   </div>
                 </div>
 
                 <div className="space-y-4">
-                  {/* Background illumination */}
                   <div className="settings-glass-card bg-white/[0.02] border border-white/10 rounded-xl p-5">
-                    <div className="flex items-start justify-between gap-6">
-                      <div className="space-y-1.5 flex-1">
-                        <div className="flex items-center gap-2.5">
-                          <h3 className="font-semibold text-white text-sm tracking-wide">
-                            {language === 'de' ? 'Hintergrundbeleuchtung' : 'Background lighting'}
-                          </h3>
-                          <span className={`text-[10px] font-semibold tracking-wider px-2 py-0.5 rounded-full border ${
-                            settings.backgroundLighting !== false
-                              ? 'bg-white/10 text-white border-white/20'
-                              : 'bg-white/5 text-white/40 border-white/10'
-                          }`}>
-                            {settings.backgroundLighting !== false
-                              ? (language === 'de' ? 'An' : 'On')
-                              : (language === 'de' ? 'Aus' : 'Off')}
-                          </span>
-                        </div>
-                        <p className="text-xs text-hub-muted leading-relaxed max-w-xl">
-                          {language === 'de'
-                            ? 'Dezente orange Beleuchtung hinter der Oberfläche. Im Hintergrund wird sie automatisch dunkler und pausiert.'
-                            : 'Subtle orange lighting behind the interface. It automatically dims and pauses when Eclipse is in the background.'}
-                        </p>
-                      </div>
-
-                      {/* Pure White & Black Toggle Switch */}
-                      <button
-                        id="settings-background-lighting"
-                        type="button"
-                        role="switch"
-                        aria-label={language === 'de' ? 'Hintergrundbeleuchtung' : 'Background lighting'}
-                        aria-checked={settings.backgroundLighting !== false}
-                        onClick={() => {
-                          set('backgroundLighting', settings.backgroundLighting === false)
-                        }}
-                        className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                          settings.backgroundLighting !== false ? 'bg-white' : 'bg-white/15'
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full shadow-sm ring-0 transition duration-200 ease-in-out ${
-                            settings.backgroundLighting !== false
-                              ? 'translate-x-5 bg-black'
-                              : 'translate-x-0 bg-white/70'
-                          }`}
-                        />
-                      </button>
-                    </div>
-
                     {/* Minimalist RAM Flush Action */}
-                    <div className="mt-4 pt-3.5 border-t border-white/[0.08] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                       <p className="text-xs text-white/50 flex items-center gap-2">
                         <span className="w-1.5 h-1.5 rounded-full bg-white/40" />
                         {language === 'de' ? 'Ungenutzten Arbeitsspeicher sofort an Windows und Spiele zurückgeben.' : 'Instantly release unused working memory back to Windows and games.'}
@@ -1562,14 +1202,14 @@ export function SettingsView() {
             <AddonsSettingsTab />
           )}
 
-          {/* Fallback for empty tabs */}
-          {!['general', 'clips', 'downloads', 'notifications', 'integrations', 'gameplay', 'profile', 'system', 'storage', 'plugins', 'addons'].includes(activeSettingsTab) && (
+          {!selectedTab && (
             <div className="flex flex-col items-center justify-center h-64 text-hub-muted">
               <SettingsIcon size={32} className="mb-4 opacity-50" />
               <p>{t('settingsUnderConstruction')}</p>
             </div>
           )}
 
+          </Suspense>
           </div>
         </SceneTransition>
       </div>

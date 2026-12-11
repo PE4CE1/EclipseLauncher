@@ -1,6 +1,6 @@
 {
   "name": "eclipse-launcher",
-  "version": "2.0.3",
+  "version": "2.0.8",
   "author": "Eclipse",
   "description": "Eclipse Game Launcher",
   "packageManager": "npm@11.19.0",
@@ -9,10 +9,13 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build:native-audio": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-process-audio.ps1",
+    "build:voice-effects": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-voice-effects.ps1",
     "build:native-fps": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-fps-helper.ps1",
     "build:native-overlay": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-overlay-effects.ps1",
     "build:native-media": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-media-helper.ps1",
     "build:native-capture": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-native-capture.ps1",
+    "build:native-airplay": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-airplay-receiver.ps1",
+    "build:native-wallpaper": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-wallpaper-host.ps1",
     "test": "node --test tests/*.test.cjs",
     "test:electron": "node tests/run-electron-smoke.cjs",
     "check": "npm run typecheck && npm test && npm run build:app",
@@ -24,7 +27,9 @@
     "electron:build": "npm run build:app && electron-builder --win --publish never"
   },
   "dependencies": {
+    "@hpke/core": "1.10.1",
     "7zip-bin-full": "26.5.1",
+    "cheerio": "^1.2.0",
     "discord-rpc": "^4.0.1",
     "electron-squirrel-startup": "^1.0.1",
     "electron-updater": "^6.8.9",
@@ -57,10 +62,12 @@
     "vite": "^8.3.5",
     "vite-plugin-electron": "^1.1.2",
     "wait-on": "^7.2.0",
+    "webwallgl": "3.1.1",
     "zustand": "^4.5.4"
   },
   "build": {
     "npmRebuild": false,
+    "beforePack": "scripts/build-update-installer.cjs",
     "appId": "com.eclipse.launcher",
     "productName": "Eclipse Launcher",
     "artifactName": "Eclipse.Launcher.Setup.${version}.exe",
@@ -115,6 +122,7 @@
       "!**/*.map",
       "!electron/native/**/*.cs",
       "!electron/native/**/*.cpp",
+      "!electron/native/third_party/signalsmith/**/*.h",
       "!node_modules/7zip-bin-full/linux/**/*",
       "!node_modules/7zip-bin-full/mac/**/*",
       "!node_modules/7zip-bin-full/win/*/7zc/**/*",

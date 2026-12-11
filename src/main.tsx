@@ -3,11 +3,17 @@ import ReactDOM from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ErrorBoundary } from './components/shared/ErrorBoundary'
 import './index.css'
+import './builtin-themes.css'
 import './components/shared/select.css'
 import { LaunchOverlayProvider } from './components/splash/LaunchOverlay'
+import { AppUpdateStatusSync } from './components/updates/AppUpdateStatus'
+import { DesktopPetBridge } from './pet/DesktopPetBridge'
+import { BigPictureHost } from './components/big-picture/BigPictureHost'
 import { useGameStore } from './store/gameStore'
 import { observeMemoryPressure } from './services/rendererMemoryBudget'
 import { runtimeMode } from './services/runtimeMode'
+import { AppTheme } from './components/layout/AppTheme'
+import { AppAppearance } from './components/layout/AppAppearance'
 
 const updateDocumentLanguage = () => { document.documentElement.lang = useGameStore.getState().settings.language === 'en' ? 'en' : 'de' }
 updateDocumentLanguage()
@@ -41,7 +47,8 @@ const queryClient = new QueryClient({
       retry: 1,
       refetchOnWindowFocus: false,
       staleTime: 1000 * 60 * 60,
-      gcTime: 1000 * 60 * 60 * 24,
+      // Keep quick revisits warm while letting inactive pages release their data.
+      gcTime: 15 * 60_000,
     },
   },
 })
@@ -71,19 +78,24 @@ if (typeof window !== 'undefined' && window.electronAPI?.onMemoryTrim) {
 }
 
 const isFriendsWindow = window.location.hash.includes('friends')
+if (isFriendsWindow) document.documentElement.dataset.friendsDocument = ''
 const isSteamMonitorWindow = window.location.hash.includes('steam-monitor')
 const isLaunchPreview = window.location.hash === '#launch-preview'
 
 const standalone = isFriendsWindow || isSteamMonitorWindow
-const content = <React.Suspense fallback={standalone ? <div className="h-screen bg-[#07080a]" /> : null}>
+const content = <React.Suspense fallback={isSteamMonitorWindow ? <div className="h-screen bg-[#07080a]" /> : null}>
   {isLaunchPreview ? <LaunchPreview /> : isFriendsWindow ? <FriendsStandaloneApp /> : isSteamMonitorWindow ? <SteamMonitorStandaloneApp /> : runtimeMode === 'clips' ? <ClipsApp /> : <App />}
 </React.Suspense>
+const launcherContent = standalone || runtimeMode === 'clips' ? content : <LaunchOverlayProvider>{content}</LaunchOverlayProvider>
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        {standalone || runtimeMode === 'clips' ? content : <LaunchOverlayProvider>{content}</LaunchOverlayProvider>}
+        {!isLaunchPreview && (!standalone || isFriendsWindow) && <AppTheme allowCustom={!standalone} />}
+        {!standalone && <AppUpdateStatusSync />}
+        {!standalone && !isLaunchPreview && <DesktopPetBridge />}
+        {standalone || isLaunchPreview ? launcherContent : <AppAppearance><BigPictureHost>{launcherContent}</BigPictureHost></AppAppearance>}
       </QueryClientProvider>
     </ErrorBoundary>
   </React.StrictMode>

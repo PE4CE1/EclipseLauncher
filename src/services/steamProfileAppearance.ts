@@ -26,3 +26,18 @@ export function readSteamAvatarFrame(document: Pick<Document, 'querySelector'>):
   const still = frame.querySelector('source[media*="prefers-reduced-motion"]')?.getAttribute('srcset')?.trim().split(/\s+/)[0]
   return { steamAvatarFrameUrl: animated, steamAvatarFrameStaticUrl: steamFrameImage(still) || null }
 }
+
+
+const AVATAR_HOSTS = new Set(['avatars.steamstatic.com', 'avatars.akamai.steamstatic.com', 'avatars.fastly.steamstatic.com', 'avatars.cloudflare.steamstatic.com'])
+const LEGACY_AVATAR_HOSTS = new Set(['steamcdn-a.akamaihd.net', 'cdn.akamai.steamstatic.com', 'cdn.cloudflare.steamstatic.com', 'media.steampowered.com'])
+
+export function steamAvatarImage(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 2048) return
+  try {
+    const url = new URL(value.trim())
+    if (url.protocol !== 'https:' || url.port || url.username || url.password) return
+    const avatarFile = /\/[a-f0-9]{40}(?:_(?:full|medium))?\.(?:jpg|jpeg|png|webp)$/i.test(url.pathname)
+    if (!avatarFile) return
+    if (AVATAR_HOSTS.has(url.hostname) || (LEGACY_AVATAR_HOSTS.has(url.hostname) && url.pathname.startsWith('/steamcommunity/public/images/avatars/'))) return url.href
+  } catch {}
+}

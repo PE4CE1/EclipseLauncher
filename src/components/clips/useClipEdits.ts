@@ -43,7 +43,12 @@ export function useClipEdits(clip: EclipseClip) {
     const draft = storedDraft(pending ? pending.draft : clip.editDraft)
     const duration = clip.width && clip.duration > 0 ? clip.duration : draft?.sourceDuration || 0
     const baseTitle = (pending?.baseTitle || draft?.baseTitle || clip.title || 'Clip').slice(0, 500)
-    return { draft, pending, duration, baseTitle, state: draft?.state || { title: baseTitle, start: 0, end: duration, gameVolume: clip.desktopAudioFileName ? 0 : 1, micVolume: 1, ...(clip.desktopAudioFileName ? { desktopVolume: 1, discordVolume: 0 } : {}) } }
+    const baseline: ClipEditState = {
+      title: baseTitle, start: 0, end: duration, gameVolume: clip.desktopAudioFileName ? 0 : 1, micVolume: 1,
+      desktopVolume: clip.desktopAudioFileName ? 1 : undefined, discordVolume: clip.desktopAudioFileName ? 0 : undefined,
+      outro: clip.outroByDefault === true,
+    }
+    return { draft, pending, duration, baseTitle, baseline, state: draft?.state ?? baseline }
   })
   const [history] = useState(() => new ClipEditHistory(initial.state, initial.duration))
   const [state, setState] = useState(history.present)
@@ -69,7 +74,7 @@ export function useClipEdits(clip: EclipseClip) {
     if (!dirty.current || durationRef.current <= 0) return inFlight.current
     const state = { ...history.present, title: history.present.title.trim() || initial.baseTitle }
     const signature = JSON.stringify({ state, sourceDuration: durationRef.current })
-    const baseline = { title: initial.baseTitle, start: 0, end: durationRef.current, gameVolume: clip.desktopAudioFileName ? 0 : 1, micVolume: 1, ...(clip.desktopAudioFileName ? { desktopVolume: 1, discordVolume: 0 } : {}) }
+    const baseline = { ...initial.baseline, end: durationRef.current }
     const isBaseline = sameClipEdit(state, baseline)
     if (signature === lastSent.current && !retry) {
       dirty.current = false
@@ -90,7 +95,7 @@ export function useClipEdits(clip: EclipseClip) {
     })
     inFlight.current = task
     return task
-  }, [clip.id, history, initial.baseTitle])
+  }, [clip.id, history, initial])
 
   const changed = useCallback(() => {
     discardPending.current = false
@@ -116,7 +121,7 @@ export function useClipEdits(clip: EclipseClip) {
     discardPending.current = true
     clearTimeout(timer.current); history.commit()
     // Discard is itself undoable; the original media is never rewritten.
-    history.update({ title: initial.baseTitle, start: 0, end: durationRef.current, gameVolume: clip.desktopAudioFileName ? 0 : 1, micVolume: 1, discordVolume: clip.desktopAudioFileName ? 0 : 1, desktopVolume: clip.desktopAudioFileName ? 1 : undefined, cuts: undefined, output: 'source', cropX: .5 })
+    history.update({ ...initial.baseline, end: durationRef.current, cuts: undefined, output: undefined, cropX: undefined, watermark: undefined })
     setState(history.present); hasDraftRef.current = false; setHasDraft(false); dirty.current = false; lastSent.current = ''
     const token = ++operation.current
     setStatus('saving'); setSaveError('')
@@ -127,7 +132,7 @@ export function useClipEdits(clip: EclipseClip) {
     })
     inFlight.current = task
     return task
-  }, [clip.id, history, initial.baseTitle])
+  }, [clip.id, history, initial])
 
   useEffect(() => {
     if (operation.current || dirty.current) return

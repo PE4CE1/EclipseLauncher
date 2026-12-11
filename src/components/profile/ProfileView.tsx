@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { User, Save, Check, Loader2, Cpu, Image as ImageIcon, Sparkles, X, RefreshCw, MessageSquare, CheckCircle2, Play } from 'lucide-react'
+import { User, Save, Check, Loader2, Cpu, Image as ImageIcon, Sparkles, X, RefreshCw, MessageSquare, Play, Link2 } from 'lucide-react'
 import { useGameStore } from '../../store/gameStore'
 import { useUIStore } from '../../store/uiStore'
 import { useTranslation } from '../../hooks/useTranslation'
@@ -7,6 +7,7 @@ import { syncMyProfile, fetchUserProfile, sendFriendRequest } from '../../servic
 import { fetchSteamUserProfile, isValidSteamBackground } from '../../services/steamService'
 import { formatLastSeen } from '../../services/assetHelper'
 import { sendAppNotification } from '../../services/notificationService'
+import { persistAppSettings } from '../../services/settingsPersistence'
 import type { SteamBadge, SteamProfileGame } from '../../types/game'
 import { buildProfileGames, formatProfileTime, profileGameKey, resolvePinnedGames, safeProfileMedia } from '../../services/profileModel'
 import { ProfileOverview, type ProfileDisplayGame } from './ProfileOverview'
@@ -15,6 +16,7 @@ import { ProfileDialog } from './ProfileDialog'
 import { ProfileAvatar } from './ProfileAvatar'
 import { profileBannerPreset } from './ProfileBannerArt'
 import { ProfileBannerPicker } from './ProfileBannerPicker'
+import { LocalSteamProfile } from './LocalSteamProfile'
 import { profileAvatarFrameValue, steamFrameImage } from '../../services/steamProfileAppearance'
 
 const AVATAR_FRAMES = [
@@ -94,6 +96,7 @@ export function ProfileView() {
   const library = useGameStore(state => state.library)
   const installedGames = useGameStore(state => state.installedGames)
   const settings = useGameStore(state => state.settings)
+  const ownSteamUrl = useGameStore(state => state.localSteamProfile) || ''
   const updateSettings = useGameStore(state => state.updateSettings)
   const activeGame = useGameStore(state => state.activeGame)
   const selectedFriendId = useUIStore(s => s.selectedFriendId)
@@ -123,7 +126,7 @@ export function ProfileView() {
           setFetchedProfile({ ...data, __profileId: selectedFriendId })
           return
         }
-        const steamUrl = friend?.steamProfileUrl || (/^\d{17}$/.test(selectedFriendId) ? selectedFriendId : '')
+        const steamUrl = /^\d{17}$/.test(selectedFriendId) ? selectedFriendId : ''
         if (!steamUrl) return
         const steam = await fetchSteamUserProfile(steamUrl)
         if (disposed || !steam?.steamId64) return
@@ -135,32 +138,16 @@ export function ProfileView() {
       }).catch(() => {}).finally(() => { if (!disposed) { setIsLoadingProfile(false); setSettledProfile(selectedFriendId) } })
     } else {
       void syncMyProfile().catch(() => {})
-      if (settings.steamProfileUrl) void fetchSteamUserProfile(settings.steamProfileUrl).then(steam => {
-        if (disposed || !steam) return
-        const current = useGameStore.getState().settings
-        if (current.steamProfileUrl !== settings.steamProfileUrl) return
-        const patch = {
-          steamLevel: steam.steamLevel ?? current.steamLevel, steamGamesCount: steam.steamGamesCount ?? current.steamGamesCount,
-          steamBadgesCount: steam.steamBadgesCount ?? current.steamBadgesCount, steamRecentGames: steam.steamRecentGames || current.steamRecentGames,
-          steamFavoriteBadge: steam.steamFavoriteBadge || current.steamFavoriteBadge, steamBadges: steam.steamBadges || current.steamBadges,
-          steamGames: steam.steamGames || current.steamGames,
-          steamAvatarFrameUrl: steam.steamAvatarFrameUrl !== undefined ? steam.steamAvatarFrameUrl : current.steamAvatarFrameUrl,
-          steamAvatarFrameStaticUrl: steam.steamAvatarFrameStaticUrl !== undefined ? steam.steamAvatarFrameStaticUrl : current.steamAvatarFrameStaticUrl,
-          steamBackgroundUrl: isValidSteamBackground(steam.steamBackgroundUrl) ? steam.steamBackgroundUrl : current.steamBackgroundUrl,
-          steamBackgroundMovie: isValidSteamBackground(steam.steamBackgroundMovie) ? steam.steamBackgroundMovie : current.steamBackgroundMovie,
-        }
-        updateSettings(patch)
-        void window.electronAPI?.setSettings?.(patch).catch(() => {})
-      }).catch(() => {})
     }
     return () => { disposed = true }
-  }, [selectedFriendId, settings.steamProfileUrl, profileRevision])
+  }, [selectedFriendId, profileRevision])
 
   // Customization Form States
   const [isEditing, setIsEditing] = useState(false)
   const [editTab, setEditTab] = useState<'general' | 'banner' | 'bg_steam' | 'frame' | 'socials' | 'steam' | 'hardware'>('general')
   const [editName, setEditName] = useState(settings.username || 'User')
-  const [editAvatar, setEditAvatar] = useState(settings.avatarUrl || '')
+  const [avatarDraft, setAvatarDraft] = useState<string>()
+  const editAvatar = avatarDraft ?? settings.avatarUrl ?? ''
   const [editBanner, setEditBanner] = useState(settings.bannerUrl || '')
   const [editBannerPosition, setEditBannerPosition] = useState(settings.profileBannerPosition ?? 44)
   const [editFrame, setEditFrame] = useState(profileAvatarFrameValue(settings))
@@ -168,8 +155,8 @@ export function ProfileView() {
   const [editDiscord, setEditDiscord] = useState(settings.socialDiscord || '')
   const [editTwitch, setEditTwitch] = useState(settings.socialTwitch || '')
   const [editYoutube, setEditYoutube] = useState(settings.socialYoutube || '')
-  const [editSteamUrl, setEditSteamUrl] = useState(settings.steamProfileUrl || '')
   const [editShowHardware, setEditShowHardware] = useState(Boolean(settings.showHardwareSpecs))
+  const [editShowFriendCode, setEditShowFriendCode] = useState(settings.profileShowFriendCode !== false)
   const [editShowPlaytime, setEditShowPlaytime] = useState(settings.profileShowPlaytime !== false)
   const [editShowSteamStats, setEditShowSteamStats] = useState(settings.profileShowSteamStats !== false)
   const [editShowSteamBg, setEditShowSteamBg] = useState(settings.profileShowSteamBackground !== false)
@@ -180,7 +167,7 @@ export function ProfileView() {
   useEffect(() => {
     if (!isEditing) {
       setEditName(settings.username || 'User')
-      setEditAvatar(settings.avatarUrl || '')
+      setAvatarDraft(undefined)
       setEditBanner(settings.bannerUrl || '')
       setEditBannerPosition(settings.profileBannerPosition ?? 44)
       setEditFrame(profileAvatarFrameValue(settings))
@@ -188,8 +175,8 @@ export function ProfileView() {
       setEditDiscord(settings.socialDiscord || '')
       setEditTwitch(settings.socialTwitch || '')
       setEditYoutube(settings.socialYoutube || '')
-      setEditSteamUrl(settings.steamProfileUrl || '')
       setEditShowHardware(Boolean(settings.showHardwareSpecs))
+      setEditShowFriendCode(settings.profileShowFriendCode !== false)
       setEditShowPlaytime(settings.profileShowPlaytime !== false)
       setEditShowSteamStats(settings.profileShowSteamStats !== false)
       setEditShowSteamBg(settings.profileShowSteamBackground !== false)
@@ -198,9 +185,13 @@ export function ProfileView() {
 
   // Combined stats resolution
   const profileData = (fetchedProfile?.__profileId === selectedFriendId ? fetchedProfile : null) || friend
-  const activeFriendCode = isViewingFriend 
-    ? (profileData?.friendCode || friend?.friendCode) 
-    : (settings.friendCode || (typeof window !== 'undefined' ? (window as any).electronAPI?.account?.initialIdentity?.friendCode : null))
+  const profileSteamUrl = isViewingFriend
+    ? (fetchedProfile?.__profileId === selectedFriendId ? fetchedProfile?.steamProfileUrl : undefined)
+    : ownSteamUrl
+  const activeFriendCode = isViewingFriend
+    ? (profileData?.showFriendCode === false ? undefined : profileData?.friendCode || friend?.friendCode)
+    : settings.friendCode || (typeof window !== 'undefined' ? window.electronAPI?.account?.initialIdentity?.friendCode : undefined)
+  const codeHidden = settings.profileBlurFriendCode ?? (settings.profileShowFriendCode === false)
 
   const displayName = isViewingFriend 
     ? (profileData?.username || friend?.username || 'Eclipse Player') 
@@ -373,73 +364,19 @@ export function ProfileView() {
     if ((editAvatar.trim() && !safeProfileMedia(editAvatar.trim())) || (editBanner.trim() && !profileBannerPreset(editBanner.trim()) && !safeProfileMedia(editBanner.trim()))) {
       setSaveError(language === 'de' ? 'Bitte verwende einen gültigen Bild- oder Video-Link (https://).' : 'Please use a valid image or video URL (https://).'); return
     }
-    const patch = { username: editName.trim().slice(0, 64), avatarUrl: editAvatar.trim(), bannerUrl: editBanner.trim(), profileBannerPosition: editBannerPosition, avatarFrame: editFrame, profileAvatarFrameSelected: true,
+    const patch = { username: editName.trim().slice(0, 64), ...(avatarDraft !== undefined ? { avatarUrl: avatarDraft.trim() } : {}), bannerUrl: editBanner.trim(), profileBannerPosition: editBannerPosition, avatarFrame: editFrame, profileAvatarFrameSelected: true,
       bio: editBio.trim().slice(0, 160), socialDiscord: editDiscord.trim().slice(0, 100), socialTwitch: editTwitch.trim().slice(0, 200),
-      socialYoutube: editYoutube.trim().slice(0, 200), steamProfileUrl: editSteamUrl.trim(), showHardwareSpecs: editShowHardware,
+      socialYoutube: editYoutube.trim().slice(0, 200), showHardwareSpecs: editShowHardware,
+      ...(editShowFriendCode !== (settings.profileShowFriendCode !== false) ? { profileShowFriendCode: editShowFriendCode } : {}),
       profileShowPlaytime: editShowPlaytime, profileShowSteamStats: editShowSteamStats, profileShowSteamBackground: editShowSteamBg }
     setIsSaving(true)
     try {
-      const result = await window.electronAPI?.setSettings?.(patch)
-      if (result?.success === false) throw Error('Settings write failed')
-      updateSettings(patch)
+      if (!await persistAppSettings(patch)) throw Error('Settings write failed')
       void window.electronAPI?.account?.saveIdentity?.({ username: patch.username }).catch(() => {})
       void syncMyProfile().catch(() => {})
       setIsEditing(false)
     } catch { setSaveError(language === 'de' ? 'Das Profil konnte nicht gespeichert werden. Bitte erneut versuchen.' : 'Could not save your profile. Please try again.') }
     finally { setIsSaving(false) }
-  }
-
-  async function handleSyncSteam() {
-    if (!editSteamUrl.trim()) return
-    setIsSyncingSteam(true)
-    try {
-      const profile = await fetchSteamUserProfile(editSteamUrl.trim())
-      if (profile) {
-        setEditName(profile.username)
-        setEditAvatar(profile.avatarFull)
-        
-        const patch: any = {
-          username: profile.username,
-          avatarUrl: profile.avatarFull,
-          steamAvatarFrameUrl: profile.steamAvatarFrameUrl ?? null,
-          steamAvatarFrameStaticUrl: profile.steamAvatarFrameStaticUrl ?? null,
-          steamProfileUrl: editSteamUrl.trim(),
-          steamLevel: profile.steamLevel ?? 0,
-          steamGamesCount: profile.steamGamesCount ?? 0,
-          steamBadgesCount: profile.steamBadgesCount ?? 0,
-          steamRecentGames: profile.steamRecentGames || [],
-          steamFavoriteBadge: profile.steamFavoriteBadge || null,
-          steamBadges: profile.steamBadges || [],
-          steamGames: profile.steamGames || [],
-          steamBackgroundUrl: profile.steamBackgroundUrl,
-          steamBackgroundMovie: profile.steamBackgroundMovie,
-        }
-        if (window.electronAPI?.setSettings) {
-          const result = await window.electronAPI.setSettings(patch)
-          if (result?.success === false) throw Error('Settings write failed')
-        }
-        updateSettings(patch)
-        if (window.electronAPI?.account?.saveIdentity) {
-          void window.electronAPI.account.saveIdentity({ username: profile.username }).catch(() => {})
-        }
-        void syncMyProfile().catch(() => {})
-        sendAppNotification({
-          title: language === 'de' ? 'Steam synchronisiert' : 'Steam Synced',
-          body: language === 'de' ? `Profil von ${profile.username} erfolgreich verknüpft (inkl. Steam Live-Hintergrund).` : `Profile of ${profile.username} linked.`,
-          type: 'success'
-        })
-      } else {
-        sendAppNotification({
-          title: language === 'de' ? 'Fehler' : 'Error',
-          body: language === 'de' ? 'Konnte Steam-Profil nicht abrufen.' : 'Could not fetch Steam profile.',
-          type: 'error'
-        })
-      }
-    } catch (e) {
-      setSaveError(language === 'de' ? 'Steam konnte nicht synchronisiert werden. Bitte erneut versuchen.' : 'Could not sync Steam. Please try again.')
-    } finally {
-      setIsSyncingSteam(false)
-    }
   }
 
   async function handleRedetectHardware() {
@@ -468,10 +405,11 @@ export function ProfileView() {
   }
 
   async function handleRefreshSteamFrame() {
-    if (!settings.steamProfileUrl || isSyncingSteam) return
+    if (!ownSteamUrl || isSyncingSteam) return
     setIsSyncingSteam(true); setSaveError('')
     try {
-      const profile = await fetchSteamUserProfile(settings.steamProfileUrl)
+      const profile = await fetchSteamUserProfile(ownSteamUrl)
+      if (useGameStore.getState().localSteamProfile !== ownSteamUrl) return
       if (!profile || profile.steamAvatarFrameUrl === undefined) throw Error('Steam frame unavailable')
       const patch = { steamAvatarFrameUrl: profile.steamAvatarFrameUrl, steamAvatarFrameStaticUrl: profile.steamAvatarFrameStaticUrl ?? null }
       const result = await window.electronAPI?.setSettings?.(patch)
@@ -531,9 +469,10 @@ export function ProfileView() {
       {activeProfileBg && <div className="profile-wallpaper"><ProfileMedia src={activeProfileBg}/></div>}
       {isViewingFriend && !profileData ? settledProfile !== selectedFriendId || isLoadingProfile ? <div className="profile-loading" role="status"><Loader2 size={18} className="animate-spin"/>{language === 'de' ? 'Profil wird geladen …' : 'Loading profile …'}</div> : <div className="profile-loading" data-profile-error><div><p>{language === 'de' ? 'Dieses Profil konnte nicht geladen werden.' : 'This profile could not be loaded.'}</p><div className="flex gap-3 mt-4"><button className="profile-button" onClick={() => { setSettledProfile(null); setProfileRevision(value => value + 1) }}>{language === 'de' ? 'Erneut versuchen' : 'Try again'}</button><button className="profile-button" onClick={() => setSelectedFriendId(null)}>{language === 'de' ? 'Mein Profil' : 'My profile'}</button></div></div></div> : <ProfileOverview key={selectedFriendId || 'own-profile'}
         language={language} own={!isViewingFriend} name={displayName} avatar={displayAvatar} banner={displayBanner} bannerPosition={bannerPosition} frameClass={getFrameClass(displayFrame)} bio={displayBio} code={activeFriendCode}
+        codeVisibility={isViewingFriend ? undefined : { hidden: codeHidden, toggle: () => { void persistAppSettings({ profileBlurFriendCode: !codeHidden }) } }}
         steamFrame={displayFrame === 'steam' ? steamFrame : undefined} steamFrameStatic={displayFrame === 'steam' ? steamFrameStatic : undefined}
         online={isOnline} playing={isIngame} gameName={currentGameName} startedAt={!isViewingFriend ? activeGame?.startTime : undefined} status={isViewingFriend ? friendStatusText : (language === 'de' ? 'Online' : 'Online')}
-        steamUrl={isViewingFriend ? profileData?.steamProfileUrl : settings.steamProfileUrl} steamLevel={steamLevel} steamGamesCount={steamGamesCount} favoriteBadge={steamFavoriteBadge}
+        steamUrl={profileSteamUrl} steamLevel={steamLevel} steamGamesCount={steamGamesCount} favoriteBadge={steamFavoriteBadge}
         discord={displayDiscord} twitch={displayTwitch} youtube={displayYoutube} showPlaytime={showPlaytime} showSteam={showSteam}
         totalTime={displayTotalPlaytime} libraryCount={displayLibraryCount} installedCount={displayInstalledCount} games={displayGames} topGames={displayTopGames} pinned={pinned} badges={steamBadges} ownSteamIds={ownSteamIds}
         recent={steamRecentGames.map((game: any) => ({ ...game, playtime: formatLocalizedPlaytime(game.playtime, language) }))} hardware={displayShowHardware ? displayHardware : undefined}
@@ -552,7 +491,7 @@ export function ProfileView() {
                   { id: 'bg_steam', label: language === 'de' ? 'Profil-Hintergrund' : 'Profile Background', icon: Play },
                   { id: 'frame', label: language === 'de' ? 'Avatar-Rahmen' : 'Avatar Frames', icon: Sparkles },
                   { id: 'socials', label: language === 'de' ? 'Biografie & Links' : 'Bio & socials', icon: MessageSquare },
-                  { id: 'steam', label: t('uiSteamSync'), icon: RefreshCw },
+                  { id: 'steam', label: language === 'de' ? 'Steam-Profillink' : 'Steam profile link', icon: Link2 },
                   { id: 'hardware', label: language === 'de' ? 'PC-Hardware' : 'Hardware Specs', icon: Cpu },
                 ].map(tab => {
                   const Icon = tab.icon
@@ -590,14 +529,19 @@ export function ProfileView() {
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-white/50 uppercase tracking-wider mb-2">{t('avatarUrl')}</label>
+                      <label htmlFor="profile-avatar-url" className="block text-[11px] font-semibold text-white/50 uppercase tracking-wider mb-2">{t('avatarUrl')}</label>
                       <input 
                         type="text" 
+                        id="profile-avatar-url"
                         placeholder="https://..."
+                        aria-describedby={ownSteamUrl ? 'profile-avatar-steam-hint' : undefined}
                         value={editAvatar}
-                        onChange={e => setEditAvatar(e.target.value)}
+                        onChange={e => setAvatarDraft(e.target.value)}
                         className="w-full bg-[#14161c] border border-white/[0.08] focus:border-white/30 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-white/20 transition-colors focus:outline-none"
                       />
+                      {ownSteamUrl && <p id="profile-avatar-steam-hint" className="mt-1.5 text-xs text-white/50">
+                        {language === 'de' ? 'Leer lassen, um dein Steam-Profilbild automatisch zu übernehmen.' : 'Leave blank to use your Steam avatar automatically.'}
+                      </p>}
                     </div>
                   </div>
 
@@ -606,7 +550,13 @@ export function ProfileView() {
                       {language === 'de' ? 'Privatsphäre & Anzeige' : 'Privacy & Display'}
                     </span>
 
-                    <CleanCheckbox 
+                    <CleanCheckbox
+                      checked={editShowFriendCode}
+                      onChange={() => setEditShowFriendCode(value => !value)}
+                      label={language === 'de' ? 'Freundescode für andere im Profil anzeigen' : 'Show friend code to others on your profile'}
+                    />
+
+                    <CleanCheckbox
                       checked={editShowPlaytime}
                       onChange={() => setEditShowPlaytime(!editShowPlaytime)}
                       label={language === 'de' ? 'Gesamte Spielzeit im Profil anzeigen' : 'Show Total Playtime on Profile'}
@@ -672,18 +622,10 @@ export function ProfileView() {
                       </div>
                     </div>
                   ) : (
-                    <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] text-center space-y-2">
+                    <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] text-center">
                       <p className="text-xs text-white/50">
-                        {language === 'de' 
-                          ? 'Noch kein Steam-Profil verknüpft oder kein Steam-Hintergrund vorhanden.' 
-                          : 'No Steam profile linked or no Steam background detected.'}
+                        {language === 'de' ? 'Kein gespeicherter Steam-Hintergrund.' : 'No saved Steam background.'}
                       </p>
-                      <button
-                        onClick={() => setEditTab('steam')}
-                        className="text-xs text-[#66c0f4] hover:underline cursor-pointer"
-                      >
-                        {language === 'de' ? 'Steam-Profil im Steam Sync Tab verknüpfen →' : 'Link Steam profile in Steam Sync Tab →'}
-                      </button>
                     </div>
                   )}
                 </div>
@@ -701,7 +643,7 @@ export function ProfileView() {
                       <span><strong>{language === 'de' ? 'Mein Steam-Rahmen' : 'My Steam frame'}</strong><span>{steamFrameImage(settings.steamAvatarFrameUrl) ? (language === 'de' ? 'Verwendet den aktuell auf Steam ausgerüsteten Rahmen.' : 'Uses the frame currently equipped on Steam.') : (language === 'de' ? 'Noch kein ausgerüsteter Rahmen synchronisiert.' : 'No equipped frame has been synced yet.')}</span></span>
                       {editFrame === 'steam' && <Check size={16}/>}
                     </button>
-                    <button type="button" className="profile-text-button" disabled={isSyncingSteam} onClick={() => settings.steamProfileUrl ? void handleRefreshSteamFrame() : setEditTab('steam')}><RefreshCw size={12} className={isSyncingSteam ? 'animate-spin' : ''}/>{settings.steamProfileUrl ? (language === 'de' ? 'Von Steam aktualisieren' : 'Refresh from Steam') : (language === 'de' ? 'Steam verknüpfen' : 'Link Steam')}</button>
+                    <button type="button" className="profile-text-button" disabled={isSyncingSteam} onClick={() => ownSteamUrl ? void handleRefreshSteamFrame() : setEditTab('steam')}><RefreshCw size={12} className={isSyncingSteam ? 'animate-spin' : ''}/>{ownSteamUrl ? (language === 'de' ? 'Von Steam aktualisieren' : 'Refresh from Steam') : (language === 'de' ? 'Steam-Profil ansehen' : 'View Steam profile')}</button>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
                     {AVATAR_FRAMES.map(frame => {
@@ -791,52 +733,7 @@ export function ProfileView() {
                 </div>
               )}
 
-              {/* Tab 5: Steam Integration & Live Sync */}
-              {editTab === 'steam' && (
-                <div className="space-y-4">
-                  <div className="space-y-2">
-                    <span className="text-[11px] font-semibold text-white/50 uppercase tracking-wider block">
-
-                      {t('uiSteamIntegration')}
-                    </span>
-                    <p className="text-xs text-white/60">
-                      {language === 'de' 
-                        ? 'Verknüpfe dein Steam-Profil, um Avatar, Benutzernamen, Steam-Level, alle Abzeichen, Steam-Spiele und deinen Steam Live-Hintergrund automatisch zu synchronisieren.' 
-                        : 'Link your Steam profile to sync avatar, username, level, badges, full game library, and live animated background.'}
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-white/50 uppercase tracking-wider mb-2">
-                      {language === 'de' ? 'Steam Profil-URL oder SteamID64' : 'Steam Profile URL or SteamID64'}
-                    </label>
-                    <div className="flex flex-col sm:flex-row gap-2.5">
-                      <input 
-                        type="text" 
-                        placeholder={t('uiSteamProfileInput')}
-                        value={editSteamUrl}
-                        onChange={e => setEditSteamUrl(e.target.value)}
-                        className="flex-1 bg-[#14161c] border border-white/[0.08] focus:border-white/30 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none font-mono"
-                      />
-                      <button 
-                        onClick={handleSyncSteam}
-                        disabled={isSyncingSteam || !editSteamUrl.trim()}
-                        className="px-4 py-2 bg-white text-black hover:bg-white/90 font-semibold text-xs rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-40 flex-shrink-0"
-                      >
-                        <RefreshCw size={13} className={isSyncingSteam ? 'animate-spin text-black' : 'text-black'} />
-                        <span>{isSyncingSteam ? (language === 'de' ? 'Synchronisiere...' : 'Syncing...') : (language === 'de' ? 'Profil synchronisieren' : 'Sync Profile')}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {settings.steamProfileUrl && (
-                    <div className="flex items-center gap-2 text-xs text-emerald-400 font-medium pt-1">
-                      <CheckCircle2 size={13} />
-                      <span>{language === 'de' ? 'Steam-Profil ist verknüpft' : 'Steam profile is linked'}</span>
-                    </div>
-                  )}
-                </div>
-              )}
+              {editTab === 'steam' && <LocalSteamProfile/>}
 
               {/* Tab 6: Gaming Rig & PC Specs */}
               {editTab === 'hardware' && (

@@ -34,14 +34,14 @@ export async function openExternalPath(target: string): Promise<string> {
   try { await broker.open(target); return '' }
   catch (error) { return error instanceof Error ? error.message : String(error) }
 }
-export async function spawnExternalApplication(executable: string, args: string[], cwd: string): Promise<LaunchedProcess> {
+export async function spawnExternalApplication(executable: string, args: string[], cwd: string, visibleWindow = false): Promise<LaunchedProcess> {
   if (broker) {
     const work = broker.spawn(executable, args, cwd)
     launches.add(work)
     try { return await work } finally { launches.delete(work) }
   }
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { cwd, windowsHide: true, stdio: 'ignore' })
+    const child = spawn(executable, args, { cwd, windowsHide: !visibleWindow, detached: visibleWindow, stdio: 'ignore' })
     child.once('error', reject)
     child.once('spawn', () => resolve(child))
   })

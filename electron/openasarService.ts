@@ -1,6 +1,7 @@
 import { openExternalPath } from './externalLaunch'
 import { ipcMain } from './ipcSecurity'
 import { downloadServiceFile } from './serviceDownload'
+import { inspectDiscordResources } from './discordModState'
 import { BrowserWindow, shell } from 'electron'
 import { exec } from 'child_process'
 import * as path from 'path'
@@ -36,6 +37,7 @@ export interface OpenAsarStatus {
   latestVersion?: string
   installPath?: string
   isInstalling?: boolean
+  equicordConflict?: boolean
 }
 
 let isCurrentlyInstalling = false
@@ -196,8 +198,9 @@ async function fetchLatestOpenAsarVersion(): Promise<string> {
 export async function getOpenAsarStatus(): Promise<OpenAsarStatus> {
   const isDiscordInstalled = checkDiscordInstalled()
   const isOpenAsarInstalled = checkOpenAsarInstalled()
-  const latestVersion = await fetchLatestOpenAsarVersion()
   const resDir = getDiscordResourcesDir()
+  const equicordConflict = !!resDir && inspectDiscordResources(resDir) === 'equicord'
+  const latestVersion = await fetchLatestOpenAsarVersion()
 
   return {
     isDiscordInstalled,
@@ -206,6 +209,7 @@ export async function getOpenAsarStatus(): Promise<OpenAsarStatus> {
     latestVersion,
     installPath: resDir || undefined,
     isInstalling: isCurrentlyInstalling,
+    equicordConflict,
   }
 }
 
@@ -322,6 +326,10 @@ export function initOpenAsarIPC(getWindows: () => BrowserWindow[]) {
         broadcastStatus('error')
         return { success: false, error: t('discordNotFound', activeLang) }
       }
+      if (inspectDiscordResources(resDir) === 'equicord') {
+        isCurrentlyInstalling = false
+        return { success: false, error: 'equicord-conflict' }
+      }
 
       broadcastStatus('downloading')
       sendLog(t('preparing', activeLang))
@@ -429,6 +437,7 @@ export function initOpenAsarIPC(getWindows: () => BrowserWindow[]) {
     try {
       const resDir = getDiscordResourcesDir()
       if (!resDir) return { success: false, error: t('discordNotFound', activeLang) }
+      if (inspectDiscordResources(resDir) === 'equicord') return { success: false, error: 'equicord-conflict' }
 
       sendLog(t('closingDiscord', activeLang))
       await killDiscord()

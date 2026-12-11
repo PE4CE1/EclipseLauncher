@@ -2,6 +2,7 @@ const { app,BrowserWindow,session,protocol,ipcMain }=require('electron')
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
 const load=require('./download-loader.cjs')
 const root=path.resolve(__dirname,'..'),output=path.join(root,'.cache/clip-studio'),temporary=process.env.ECLIPSE_SMOKE_TEMP
+app.setAppPath(root)
 for(const name of ['userData','sessionData','videos','temp']){const directory=path.join(temporary,name);fs.mkdirSync(directory,{recursive:true});app.setPath(name,directory)}
 protocol.registerSchemesAsPrivileged([{scheme:'local-media',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true,corsEnabled:true}}])
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
@@ -32,6 +33,7 @@ app.whenReady().then(async()=>{
   ipcMain.on('account:get-identity-sync',event=>{event.returnValue=null})
   ipcMain.handle('settings:set',()=>({success:true}))
   ipcMain.handle('sources:get-all-cached',()=>[])
+  ipcMain.handle('games:current',()=>null)
   ipcMain.handle('overlay:show-clip-toast',(_event,data)=>{toastEvents.push({...data,phase:'immediate'});return{success:true}})
   window=new BrowserWindow({show:false,frame:false,width:1360,height:940,webPreferences:{preload:path.join(root,'dist-electron/preload.js'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:true}})
   window.webContents.setAudioMuted(true)
@@ -49,9 +51,192 @@ app.whenReady().then(async()=>{
   const position=async(selector,x=.5,y=.5)=>evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{x:r.x+r.width*${x},y:r.y+r.height*${y}}})()`)
   const click=async(selector,x=.5,y=.5)=>{const point=await position(selector,x,y);await pointer('mouseMoved',point);await pointer('mousePressed',point,{button:'left',clickCount:1});await pointer('mouseReleased',point,{button:'left',clickCount:1});await wait(100)}
   await until('!!window.__clipFixture && window.__clipFixture.state().settings.replayDurationSeconds===5')
+  if (process.env.ECLIPSE_CLIP_DELETE_UI === '1') {
+    const directory = path.join(app.getPath('videos'), 'Eclipse Clips')
+    const ids = ['clip_delete_card', 'clip_delete_editor', 'clip_delete_cleanup', 'clip_protected']
+    const clips = ids.map(id => ({
+      id, fileName: id + '.mp4', title: id, gameTitle: 'Rocket League', createdAt: Date.now(),
+      protectedFromDeletion: id === 'clip_protected', thumbnailUrl: '',
+    }))
+    for (const clip of clips) fs.writeFileSync(path.join(directory, clip.fileName), Buffer.alloc(800))
+    fs.writeFileSync(path.join(app.getPath('userData'), 'clips_metadata.json'), JSON.stringify(Object.fromEntries(clips.map(clip => [clip.id, clip]))))
+    const invoke = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click();true')
+    const card = id => '[data-clip-card="' + id + '"]'
+    const exists = id => fs.existsSync(path.join(directory, id + '.mp4'))
+    const waitForCard = (id, visible) => until((visible ? '!!' : '!') + 'document.querySelector(' + JSON.stringify(card(id)) + ')')
+    await evaluate('window.confirm=()=>{throw new Error("Unexpected confirmation")};window.__clipFixture.language("en");window.__clipFixture.refresh()')
+    await waitForCard(ids[0], true)
+    assert.equal(await evaluate('!!document.querySelector("[data-open-clip-trash]")'), false)
+    const menu = '#clip-menu-' + ids[0]
+    const openMenu = menu + '[data-state="open"]'
+    const actions = () => evaluate('Array.from(document.querySelectorAll(' + JSON.stringify(openMenu + ' [role="menuitem"]') + '), button => button.textContent.trim())')
+    await invoke('[data-clip-actions="' + ids[0] + '"]')
+    const expectedActions = await actions()
+    assert.ok(expectedActions.includes('Delete'))
+    await evaluate('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))')
+    const point = await position(card(ids[0]) + ' .clip-library-preview')
+    for (const type of ['mousePressed', 'mouseReleased']) await pointer(type, point, { button: 'right', clickCount: 1 })
+    await until('!!document.querySelector(' + JSON.stringify(openMenu) + ')')
+    assert.deepEqual(await actions(), expectedActions)
+    assert.equal(await evaluate('!!document.querySelector("[data-clip-delete]")'), false)
+    const placement = await evaluate('(() => {const menu = document.querySelector(' + JSON.stringify(openMenu) + '); return [menu.offsetLeft, menu.offsetTop, menu.offsetWidth, menu.offsetHeight, innerWidth, innerHeight]})()')
+    const [left, top, width, height, viewportWidth, viewportHeight] = placement
+    assert.ok(left >= 8 && top >= 8 && left + width <= viewportWidth - 8 && top + height <= viewportHeight - 8)
+    assert.ok(Math.abs(left - point.x) <= 1 || Math.abs(left + width - point.x) <= 1)
+    await invoke(menu + ' .clip-library-delete')
+    await waitForCard(ids[0], false)
+    assert.equal(exists(ids[0]), false)
+
+    await evaluate('window.__clipFixture.open(' + JSON.stringify(ids[1]) + ')')
+    await until('!!document.querySelector("[data-clip-delete]")')
+    await invoke('[data-clip-delete]')
+    await until('!document.querySelector("[data-clip-delete]")')
+    await waitForCard(ids[1], false)
+    assert.equal(exists(ids[1]), false)
+
+    await invoke('[data-clip-select-mode]')
+    await until('!!document.querySelector("[data-clip-select-largest]")')
+    await invoke('[data-clip-select-largest]')
+    await invoke('[data-clip-delete-selection]')
+    await waitForCard(ids[2], false)
+    assert.equal(exists(ids[2]), false)
+    assert.equal(exists(ids[3]), true)
+    assert.deepEqual(errors, [])
+    console.log('PASS Clip card, editor and cleanup delete immediately and preserve protected clips')
+    window.destroy();app.exit(0);return
+  }
   if(process.env.ECLIPSE_MIC_RECOVERY==='1'){
     const result=await require('./microphone-recovery-smoke.cjs')({window,evaluate,until,wait,click,media,errors})
     console.log(JSON.stringify(result));window.destroy();app.exit(0);return
+  }
+  if (process.env.ECLIPSE_CLIP_BRANDING === '1') {
+    const id = 'clip_brand_fixture'
+    const first = { id, fileName: id+'.mp4', title: 'Eclipse branding fixture', gameTitle: 'Gameplay',
+      duration: 4, width: 640, height: 360, fps: 30, createdAt: Date.now(), thumbnailUrl: '', outroByDefault: true }
+    const source = path.join(app.getPath('videos'), 'Eclipse Clips', first.fileName)
+    require('node:child_process').execFileSync(require('ffmpeg-static'), ['-y','-loglevel','error',
+      '-f','lavfi','-i','testsrc2=size=640x360:rate=30','-f','lavfi','-i','sine=frequency=600:sample_rate=48000',
+      '-t','4','-c:v','libx264','-preset','veryfast','-crf','18','-c:a','aac',source], { windowsHide:true })
+    fs.writeFileSync(path.join(app.getPath('userData'), 'clips_metadata.json'), JSON.stringify({ [id]: first }))
+    await evaluate(`window.__clipFixture.language("en");window.__clipFixture.open(${JSON.stringify(id)}).then(()=>true)`)
+    await until('document.querySelector("[data-clip-stage] video")?.readyState >= 2')
+    const layout = () => evaluate(`(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect().toJSON()
+      const workspace = document.querySelector('.clip-editor-workspace')
+      return {
+        dialog: box('.clip-editor'), stage: box('[data-clip-stage]'), timeline: box('.clip-editor-timeline'),
+        inspector: box('.clip-inspector'), exportButton: box('[data-clip-export]'),
+        wide: workspace.scrollWidth > workspace.clientWidth + 1,
+        scrollable: workspace.scrollHeight > workspace.clientHeight,
+      }
+    })()`)
+    let largeDialog
+    for (const [width, height, zoom, stacked] of [[1920,1030,1,false],[1400,900,1,false],[900,500,1,false],[625,620,1,true],[820,590,1.25,true],[390,590,1,true]]) {
+      window.setContentSize(width, height)
+      await until(`innerWidth === ${width} && innerHeight === ${height}`)
+      await evaluate(`document.documentElement.style.zoom = ${zoom};true`)
+      const result = await layout()
+      assert.ok(result.dialog.width < width && result.dialog.height < height, JSON.stringify(result))
+      assert.ok(Math.abs(result.dialog.left - (width - result.dialog.right)) < 1 && Math.abs(result.dialog.top - (height - result.dialog.bottom)) < 1, JSON.stringify(result))
+      if (width === 1920) {
+        largeDialog = result.dialog
+        assert.ok(result.dialog.width >= 1360 && result.dialog.width <= 1380 && result.dialog.height >= 900 && result.dialog.height <= 920, JSON.stringify(result))
+      } else if (width === 1400) {
+        assert.ok(result.dialog.width > 1000 && result.dialog.width < largeDialog.width * .83 && result.dialog.height > 730 && result.dialog.height < largeDialog.height * .9, JSON.stringify(result))
+      }
+      assert.ok(result.dialog.top >= 0 && result.dialog.bottom <= height + 1 && result.exportButton.right < result.dialog.right, JSON.stringify(result))
+      assert.ok(result.stage.height >= 80 && result.timeline.top >= result.stage.bottom && !result.wide, JSON.stringify(result))
+      if (stacked) {
+        assert.ok(result.inspector.top >= result.timeline.bottom - 1 && result.scrollable, JSON.stringify(result))
+      } else {
+        assert.ok(result.inspector.left >= result.stage.right - 1 && result.timeline.bottom <= result.dialog.bottom + 1, JSON.stringify(result))
+      }
+      if (width === 1920 || width === 1400) await capture(`clip-layout-${width}.png`)
+    }
+    window.setContentSize(820, 1040)
+    await until('innerWidth === 820 && innerHeight === 1040')
+    await evaluate('document.querySelector("[data-clip-open-editor]").click();true')
+    const aspect = value => evaluate(`(() => {
+      const select = document.querySelector('[data-clip-output]')
+      select.value = ${JSON.stringify(value)}
+      select.dispatchEvent(new Event('change', { bubbles:true }))
+      return true
+    })()`)
+    for (const [value, ratio] of [['square', 1], ['portrait', 9/16]]) {
+      await aspect(value)
+      await until(`Math.abs(document.querySelector('[data-clip-stage] > video').getBoundingClientRect().width / document.querySelector('[data-clip-stage] > video').getBoundingClientRect().height - ${ratio}) < .01`)
+    }
+    await aspect('source')
+    await evaluate('document.querySelector("[data-clip-open-editor]").click();true')
+    window.setContentSize(1360, 940)
+    await evaluate('document.documentElement.style.removeProperty("zoom");true')
+    await until('innerWidth === 1360 && innerHeight === 940')
+    const selectLogo = async side => {
+      const option = `.clip-branding-positions input[value=${side}]`
+      await evaluate(`document.querySelector(${JSON.stringify(option)}).click();true`)
+    }
+    assert.equal(await evaluate('document.querySelector(".clip-branding-positions input:checked").value'), 'off')
+    assert.equal(await evaluate('document.querySelector(".clip-branding [role=switch]").getAttribute("aria-checked")'), 'true')
+    assert.equal(await evaluate('!!document.querySelector(".clip-timeline-outro")'), true)
+    await evaluate('document.querySelector(".clip-branding [role=switch]").click();true')
+    await until('!document.querySelector(".clip-timeline-outro") && !!window.__clipFixture.state().active.editDraft')
+    await evaluate('window.__clipFixture.close();true')
+    await until('!document.querySelector("[data-clip-editor]")')
+    await evaluate(`window.__clipFixture.open(${JSON.stringify(first.id)});true`)
+    await until('document.querySelector(".clip-branding [role=switch]")?.getAttribute("aria-checked") === "false"')
+    await selectLogo('left')
+    await until('document.querySelector(".clip-brand-mark[data-side=left]")?.naturalWidth > 0')
+    await selectLogo('right')
+    await until('!!document.querySelector(".clip-brand-mark[data-side=right]")')
+    assert.ok(await evaluate(`(() => {
+      const frame = document.querySelector('.clip-brand-frame').getBoundingClientRect()
+      const mark = document.querySelector('.clip-brand-mark').getBoundingClientRect()
+      return mark.left > frame.left + frame.width / 2 && mark.bottom < frame.bottom && mark.width > frame.height * .07
+    })()`))
+    await evaluate('document.querySelector(".clip-branding [role=switch]").click();true')
+    await until('!!document.querySelector(".clip-timeline-outro")')
+    const tailOffset = () => evaluate(`(() => {
+      const tail = document.querySelector('.clip-timeline-outro').getBoundingClientRect()
+      const handle = document.querySelector('[data-trim-handle=end]').getBoundingClientRect()
+      return tail.left - handle.right
+    })()`)
+    assert.ok(await tailOffset() >= 0 && await tailOffset() < 7)
+    await evaluate(`(() => {
+      const end = document.querySelector('[data-clip-trim-end]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(end,'2.5')
+      end.dispatchEvent(new Event('input',{bubbles:true}))
+      return true
+    })()`)
+    await until('parseFloat(document.querySelector(".clip-timeline-outro").style.left) < 70')
+    assert.ok(await tailOffset() >= 0 && await tailOffset() < 7, 'The outro follows the selected end during trimming')
+    await click('.clip-timeline-outro')
+    await until('document.querySelector(".clip-brand-outro video")?.currentTime > .25')
+    assert.equal(await evaluate('document.querySelector(".clip-brand-outro video").duration'), 2)
+    assert.equal(await evaluate('getComputedStyle(document.querySelector("[data-clip-stage] > video")).visibility'), 'hidden')
+    await capture('clip-branding.png')
+    await until('!document.querySelector(".clip-brand-outro video")')
+    await evaluate('document.querySelector("[data-clip-reset-selection]").click();true')
+    await until('window.__clipFixture.state().active.editDraft?.state.watermark === "right" && window.__clipFixture.state().active.editDraft?.state.outro === true')
+    await evaluate('window.__clipFixture.close();true')
+    await until('!document.querySelector("[data-clip-editor]")')
+    await evaluate(`window.__clipFixture.open(${JSON.stringify(first.id)});true`)
+    await until('document.querySelector(".clip-branding-positions input:checked")?.value === "right" && document.querySelector(".clip-branding [role=switch]")?.getAttribute("aria-checked") === "true" && !!document.querySelector(".clip-timeline-outro")')
+    await evaluate('document.querySelector("[data-clip-export]").click();true')
+    const exported = path.join(output, 'export-1.mp4')
+    for (let attempt = 0; !fs.existsSync(exported) && attempt < 400; attempt++) {
+      const error = await evaluate('document.querySelector(".clip-editor-error")?.textContent || ""')
+      assert.equal(error, '')
+      await wait(75)
+    }
+    const rendered = await media.inspectMedia(require('ffmpeg-static'), exported)
+    assert.ok(Math.abs(rendered.duration - first.duration - 2) < .16, JSON.stringify(rendered))
+    assert.ok(rendered.fileSize <= fs.statSync(source).size)
+    await evaluate('document.querySelector("[data-clip-copy-discord]").click();true')
+    await until('document.querySelector("[data-clip-share-message]")?.textContent.includes("File copied")', 45000)
+    assert.deepEqual(errors, [])
+    await evaluate('window.__clipFixture.close();window.__clipFixture.stop();true')
+    console.log('Verified clip layout at six window sizes, 125% scaling, aspect ratios, local export and Discord copy.')
+    window.destroy();app.exit(0);return
   }
   assert.equal(await evaluate('window.__clipFixture.start()',true),true)
   assert.equal(window.webContents.getBackgroundThrottling(),false,'Recording must keep audio timers and recorder callbacks responsive outside focus')

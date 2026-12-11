@@ -6,6 +6,7 @@ import { useClipStore } from '../../store/clipStore'
 import { useUIStore } from '../../store/uiStore'
 import { persistAppSettings } from '../../services/settingsPersistence'
 import { runtimeMode } from '../../services/runtimeMode'
+import { layoutRect, layoutViewport } from '../../services/layoutCoordinates'
 import { QUICK_ACTIONS, quickAccessSlots, quickActionAvailable, assignQuickAction, quickAccessVisible, type QuickActionId, type QuickAccessSlot, type QuickAccessLocation } from '../../services/quickAccess'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
 import type { AppSettings } from '../../types/game'
@@ -53,13 +54,16 @@ function QuickAccessBar({location}:{location:QuickAccessLocation}){
       ui.setActiveView(id==='downloads'?'downloads':id==='settings'?'settings':'clips')
     }catch{useUIStore.getState().showNotification(de?'Der Schnellzugriff konnte nicht ausgeführt werden.':'Unable to run this shortcut.','error')}finally{lock.current=false;setBusy(null)}
   }
-  const bounds=row.current?.getBoundingClientRect(),left=Math.max(12,Math.min(bounds?.left??16,window.innerWidth-332)),top=Math.max(12,Math.min((bounds?.bottom??100)+8,window.innerHeight-490))
+  const viewport = editing !== null ? layoutViewport() : undefined
+  const bounds = viewport && row.current ? layoutRect(row.current, viewport.scale) : undefined
+  const left = viewport && Math.max(12, Math.min(bounds?.left ?? 16, viewport.width - 332))
+  const top = viewport && Math.max(12, Math.min((bounds?.bottom ?? 100) + 8, viewport.height - 490))
   return <><div ref={row} className="quick-access no-drag" data-quick-location={location} role="group" aria-label={de?'Schnellzugriff':'Quick access'}>
     {slots.map((id,index)=>{const Icon=id?icons[id]:Plus,key=id?toggles[id]:undefined,active=key?settings[key]===true:id==='microphone'?mic:false,disabled=busy!==null||(id==='save-clip'&&(!buffer||saving)),name=id?label(id):(de?`Funktion hinzufügen · Platz ${index+1}`:`Add feature · Slot ${index+1}`),hint=id==='save-clip'&&!buffer?(de?'Aufnahme ist nicht bereit':'Recording is not ready'):name
       return <button key={index} type="button" data-quick-action={id??'empty'} data-quick-slot={index} data-empty={!id||undefined} data-active={active||undefined} aria-label={name} aria-pressed={key||id==='microphone'?active:undefined} disabled={disabled} title={hint} onClick={()=>id?void run(id):open(index)} onContextMenu={event=>{event.preventDefault();open(index)}}>{busy!==null&&busy===id?<Loader2 size={14} className="quick-access-spinner"/>:<Icon size={14}/>}<span className="quick-access-label">{name}</span>{active&&<i aria-hidden="true"/>}</button>
     })}
     <button type="button" className="quick-access-edit" data-quick-edit aria-label={de?'Schnellzugriffe ändern':'Edit quick access'} title={de?'Schnellzugriffe ändern':'Edit quick access'} aria-haspopup="dialog" aria-expanded={editing!==null} onClick={()=>open(0)}><Pencil size={12}/></button>
-  </div>{editing!==null&&createPortal(<div className="quick-access-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close()}}><div ref={dialog} className="quick-access-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{left,top,maxHeight:'calc(100vh - 24px)'}}>
+  </div>{editing!==null&&createPortal(<div className="quick-access-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close()}}><div ref={dialog} className="quick-access-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{left,top,maxHeight:'calc(var(--layout-viewport-height, 100dvh) - 24px)'}}>
     <header><div><strong id={titleId}>{de?'Deine Schnellzugriffe':'Your quick access'}</strong><p>{de?'Drei Plätze. Deine Funktionen.':'Three slots. Your features.'}</p></div><button type="button" data-dialog-close onClick={close} aria-label={de?'Schließen':'Close'}><X size={16}/></button></header>
     <div className="quick-access-slots" role="group" aria-label={de?'Platz auswählen':'Choose a slot'}>{slots.map((id,index)=>{const Icon=id?icons[id]:Plus;return <button type="button" key={index} aria-pressed={editing===index} onClick={()=>{setEditing(index);setSaved(false)}}><small>{index+1}</small><Icon size={15}/><span>{label(id)}</span></button>})}</div>
     <label className="quick-access-search"><Search size={14}/><input aria-label={de?'Funktion suchen':'Search features'} placeholder={de?'Funktion suchen…':'Search features…'} value={query} onChange={event=>setQuery(event.target.value)}/></label>

@@ -11,6 +11,9 @@ import os from 'os'
 import { randomUUID } from 'crypto'
 import { app } from 'electron'
 import { discoverEpicGames, discoverRiotGames } from './nonSteamDiscovery'
+import { discoverMinecraft } from './minecraft'
+import { readSteamLibraryIcon } from './steamLibraryIcon'
+import type { InstalledGame as RendererInstalledGame } from '../src/types/game'
 
 const execAsync = promisify(exec)
 
@@ -21,6 +24,7 @@ export type InstalledGame = {
   installPath: string
   launchUrl: string
   iconUrl?: string
+  steamLibraryIcon?: RendererInstalledGame['steamLibraryIcon']
   appId?: string
   steamId?: number
   installed?: boolean
@@ -28,7 +32,7 @@ export type InstalledGame = {
 }
 
 export type ScanProgress = {
-  stage: 'steam' | 'epic' | 'riot' | 'rockstar' | 'roblox' | 'done'
+  stage: 'steam' | 'epic' | 'riot' | 'rockstar' | 'roblox' | 'minecraft' | 'done'
   message: string
   count: number
 }
@@ -42,6 +46,7 @@ export type ScanOptions = {
 // ─── Main Entry ────────────────────────────────────────────────────────────────
 export async function scanGames(onProgress?: ProgressCallback, options?: ScanOptions): Promise<InstalledGame[]> {
   const results: InstalledGame[] = []
+  const minecraftScan = discoverMinecraft()
 
   // Steam
   onProgress?.({ stage: 'steam', message: 'Scanning Steam library…', count: 0 })
@@ -83,6 +88,8 @@ export async function scanGames(onProgress?: ProgressCallback, options?: ScanOpt
   const riotGames = await discoverRiotGames()
   results.push(...riotGames)
   onProgress?.({ stage: 'riot', message: `Found ${riotGames.length} Riot games`, count: results.length })
+  onProgress?.({ stage: 'minecraft', message: 'Scanning for Minecraft…', count: results.length })
+  results.push(...await minecraftScan)
 
   // Rockstar Games
   onProgress?.({ stage: 'rockstar', message: 'Scanning Rockstar Games…', count: results.length })
@@ -278,6 +285,11 @@ async function scanSteam(): Promise<InstalledGame[]> {
     }
   }
 
+  for (let index = 0; index < games.length; index += 8) {
+    await Promise.all(games.slice(index, index + 8).map(async game => {
+      if (game.appId) game.steamLibraryIcon = await readSteamLibraryIcon(steamPath, game.appId)
+    }))
+  }
   return games
 }
 
@@ -537,7 +549,7 @@ async function scanUninstalledSteamGames(installedIds: Set<string>): Promise<Ins
   return games
 }
 
-async function getSteamPath(): Promise<string | null> {
+export async function getSteamPath(): Promise<string | null> {
   // Try registry first
   try {
     const { stdout } = await execAsync(
@@ -567,7 +579,7 @@ async function getSteamPath(): Promise<string | null> {
   return null
 }
 
-function getSteamLibraryFolders(steamPath: string): string[] {
+export function getSteamLibraryFolders(steamPath: string): string[] {
   const folders = [steamPath]
 
   const vdfPath = path.join(steamPath, 'steamapps', 'libraryfolders.vdf')

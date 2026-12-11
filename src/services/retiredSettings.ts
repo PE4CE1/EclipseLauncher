@@ -1,4 +1,4 @@
-const retiredSettings = ['homeLayout', 'memoryTargetMB', 'memoryHardLimitMB', 'memoryRamLimiter', 'memoryLimiterVersion'] as const
+const retiredSettings = ['homeLayout', 'memoryTargetMB', 'memoryHardLimitMB', 'memoryRamLimiter', 'memoryLimiterVersion', 'experimentalMotion'] as const
 
 /** Old renderers and persisted preferences must not restore removed features. */
 export function withoutRetiredSettings<T extends object>(settings: T): T {

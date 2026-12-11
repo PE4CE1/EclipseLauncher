@@ -14,7 +14,7 @@ module.exports=async function checkGlassRadar(window,output){
   await evaluate(`Object.defineProperty(document,'hidden',{configurable:true,value:false});Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>true});window.dispatchEvent(new Event('focus'));document.getElementById('nav-settings').click()`)
   await ready(`!!document.getElementById('settings-tab-profile')`)
   await evaluate(`document.getElementById('settings-tab-profile').click()`)
-  await ready(`!!document.getElementById('settings-steam-profile-url')`)
+  await ready(`!!document.querySelector('[data-local-steam-profile]')`)
   const materials=await evaluate(`[...document.querySelectorAll('.settings-glass-card')].map(card=>({color:getComputedStyle(card).backgroundColor,blur:getComputedStyle(card).backdropFilter}))`)
   assert.ok(materials.length>=2)
   assert.ok(materials.every(card=>card.color==='rgba(255, 255, 255, 0.02)'&&card.blur==='none'),JSON.stringify(materials))

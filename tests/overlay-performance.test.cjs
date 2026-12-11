@@ -139,7 +139,7 @@ test('metrics acquire FPS only on demand, skip disabled hardware queries and sup
   assert.equal(stopped,1)
 })
 
-test('overlay waits for native transitions to be disabled before showing its first frame',async t=>{
+test('overlay waits for native window configuration before showing its first frame',async t=>{
   let ready
   const overlay=overlayFixture(t,()=>new Promise(resolve=>{ready=resolve}))
   overlay.showOverlay({name:'Desktop',settings:{performance:true,overlayGeneralAlwaysOn:true}})
@@ -154,13 +154,13 @@ function overlayFixture(t, windowEffects = () => undefined) {
   const windows=[],sends=[],metrics=[],handlers={},inputs=[],controllers=[]
   class FakeWindow extends EventEmitter {
     constructor(options){super();this.options=options;this.visible=false;this.destroyed=false;this.bounds={x:0,y:0,width:1920,height:1079};this.loading=true;this.webContents=new EventEmitter();this.webContents.isLoading=()=>this.loading;this.webContents.send=(name,payload)=>sends.push({window:this,name,payload});windows.push(this)}
-    loadFile(){} loadURL(){} setIgnoreMouseEvents(ignore,options){(this.mouseCalls??=[]).push({ignore,forward:options?.forward===true})} setAlwaysOnTop(){} setFocusable(){} focus(){} moveTop(){}
+    loadFile(){} loadURL(){} setIgnoreMouseEvents(ignore,options){(this.mouseCalls??=[]).push({ignore,forward:options?.forward===true})} setAlwaysOnTop(){} setFocusable(){} focus(){} moveTop(){this.raises=(this.raises||0)+1}
     setBounds(bounds){this.bounds=bounds}getBounds(){return this.bounds}isDestroyed(){return this.destroyed}isVisible(){return this.visible}showInactive(){this.visible=true}show(){this.visible=true}
     hide(){this.visible=false}destroy(){this.destroyed=true;this.emit('closed')}close(){this.destroy()}
   }
   const service=loadTs({
     electron:{BrowserWindow:FakeWindow,screen:{getPrimaryDisplay:()=>({bounds:{x:0,y:0,width:1920,height:1080}})}},
-    './overlayWindowEffects': { disableOverlayWindowTransitions: windowEffects },
+    './overlayWindowEffects': { configureOverlayWindow: windowEffects },
     './ipcSecurity':{ipcMain:{handle:(name,handler)=>handlers[name]=handler,on(){}},secureAppWindow(){}},
     './metricsService':{startMetricsService:(get,selection)=>metrics.push(selection),stopMetricsService(){}},
     './inputService':{startInputService(){inputs.push('start')},stopInputService(){inputs.push('stop')}},
@@ -170,6 +170,21 @@ function overlayFixture(t, windowEffects = () => undefined) {
   t.after(()=>service.hideOverlay(true))
   return{...service,windows,sends,metrics,handlers,inputs,controllers}
 }
+
+test('crosshair covers the display and raises once when the game process changes', t => {
+  const overlay = overlayFixture(t)
+  const game = { name: 'Fortnite', pid: 42, settings: { crosshair: true } }
+  overlay.showOverlay(game)
+  const window = overlay.windows[0]
+  overlay.handlers['overlay:get-current-state']({ sender: window.webContents })
+  assert.deepEqual(window.getBounds(), { x: 0, y: 0, width: 1920, height: 1080 })
+  assert.equal(window.raises, 1)
+  overlay.showOverlay(game)
+  assert.equal(window.raises, 1)
+  overlay.showOverlay({ ...game, pid: 123 })
+  assert.equal(window.raises, 2)
+  assert.equal(window.isVisible(), true)
+})
 
 test('clip notifications update immediately in place, accept rapid clips and ignore stale completions',t=>{
   const overlay=overlayFixture(t),requestId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',nextId='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'

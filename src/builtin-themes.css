@@ -1,0 +1,36 @@
+/* Orange uses the original colors provided by each surface. Other palettes
+   change accent and atmosphere tokens only, including in portaled controls. */
+:where([data-theme-preview="orange"]) {
+  --eclipse-accent:#d7a27d;
+  --eclipse-light-hot:215 89 34;
+}
+:where([data-eclipse-palette="purple"],[data-theme-preview="purple"]) {
+  --eclipse-accent:#bc9af4;
+  --eclipse-accent-rgb:188 154 244;
+  --eclipse-highlight:#d9c6f9;
+  --eclipse-bright:#b994ff;
+  --eclipse-light-hot:132 69 229;
+  --eclipse-light-shadow:82 37 131;
+  --eclipse-logo-hue:247deg;
+}
+:where([data-eclipse-palette="green"],[data-theme-preview="green"]) {
+  --eclipse-accent:#91cfa8;
+  --eclipse-accent-rgb:145 207 168;
+  --eclipse-highlight:#bae6c9;
+  --eclipse-bright:#76d6a3;
+  --eclipse-light-hot:38 154 99;
+  --eclipse-light-shadow:28 90 60;
+  --eclipse-logo-hue:104deg;
+}
+:where([data-eclipse-palette="blue"],[data-theme-preview="blue"]) {
+  --eclipse-accent:#91bdf3;
+  --eclipse-accent-rgb:145 189 243;
+  --eclipse-highlight:#c1dcfa;
+  --eclipse-bright:#7dbdff;
+  --eclipse-light-hot:49 113 227;
+  --eclipse-light-shadow:32 62 126;
+  --eclipse-logo-hue:182deg;
+}
+/* Keep the title bar logo tinted when background mode disables other filters. */
+html[data-eclipse-palette] [data-eclipse-trigger] > img { filter:hue-rotate(var(--eclipse-logo-hue)) !important; }
+[data-eclipse-palette] .clips-mode-settings > nav button[aria-current="page"] { color:var(--eclipse-highlight); }

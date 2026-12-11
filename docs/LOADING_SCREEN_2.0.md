@@ -159,4 +159,4 @@ wartet bewusst mindestens 3,5 Sekunden und bei Bedarf auf die Bibliothek.
 Die früheren Messbedingungen stehen im [Performance-Bericht](PERFORMANCE_REPORT.md).
 
 
-Current version labels use the central package version (2.0.3). The loading intro intentionally displays only the major/minor line, 2.0.
+Current version labels use the package version, 2.0.8. The loading intro displays 2.0.

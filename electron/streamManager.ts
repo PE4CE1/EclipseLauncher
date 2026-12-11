@@ -7,6 +7,7 @@ let streamWindow: BrowserWindow | null = null
 let currentStreamTitle = 'Eclipse Stream: Ready'
 let activeGameName: string | null = null
 let isOffScreen = false
+let initialized = false
 let lastNormalBounds: { x?: number; y?: number; width: number; height: number } = { width: 1920, height: 1080 }
 
 export function getStreamWindow(): BrowserWindow | null {
@@ -18,12 +19,10 @@ export function isStreamStudioOpen(): boolean {
 }
 
 export function updateStreamGameTitle(gameName: string | null) {
+  const title = gameName ? 'Eclipse Stream: ' + gameName : 'Eclipse Stream: Game Live'
+  if (activeGameName === gameName && currentStreamTitle === title) return
   activeGameName = gameName
-  if (gameName) {
-    currentStreamTitle = `Eclipse Stream: ${gameName}`
-  } else {
-    currentStreamTitle = 'Eclipse Stream: Game Live'
-  }
+  currentStreamTitle = title
   if (streamWindow && !streamWindow.isDestroyed()) {
     streamWindow.setTitle(currentStreamTitle)
     streamWindow.webContents.send('stream:game-update', { gameName, title: currentStreamTitle })
@@ -85,7 +84,7 @@ export function openStreamStudio(gameName?: string): BrowserWindow {
   streamWindow.webContents.setBackgroundThrottling(false)
 
   // Start native gamepad reader so controller inputs feed the stream window
-  acquireGamepadService('stream', () => streamWindow)
+  acquireGamepadService('stream', getStreamWindow)
 
   streamWindow.once('ready-to-show', () => {
     if (streamWindow && !streamWindow.isDestroyed()) {
@@ -117,6 +116,8 @@ export function closeStreamStudio() {
 }
 
 export function initStreamManager() {
+  if (initialized) return
+  initialized = true
   // IPC: Get capture sources via desktopCapturer for seamless game video capture
   ipcMain.handle('stream:get-sources', async () => {
     try {

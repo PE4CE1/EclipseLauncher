@@ -19,10 +19,12 @@ export function SceneTransition({ sceneKey, animateOnMount = false, enabled = tr
     if (!reveal || !enabled || reducedMotion || document.hidden || !document.hasFocus()) return
 
     // Commit the destination first; never retain or animate an outgoing page.
-    const animation = root.current?.animate([{ opacity: .78 }, { opacity: 1 }], {
+    const element = root.current
+    if (!element) return
+    const animation = element.animate([{ opacity: .78 }, { opacity: 1 }], {
       duration: 220, easing: 'cubic-bezier(.22,.61,.36,1)',
     })
-    const cancel = () => animation?.cancel()
+    const cancel = () => animation.cancel()
     const visibility = () => { if (document.hidden) cancel() }
     window.addEventListener('blur', cancel, { once: true })
     document.addEventListener('visibilitychange', visibility)

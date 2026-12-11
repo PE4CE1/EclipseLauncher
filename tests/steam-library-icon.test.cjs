@@ -1,0 +1,23 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
+const os = require('node:os')
+const path = require('node:path')
+const loadTs = require('./download-loader.cjs')
+
+test('the local Steam icon reader accepts the library cache image and ignores covers or ambiguous icons', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'eclipse-steam-icon-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const dir = path.join(root, 'appcache', 'librarycache', '730')
+  const hash = '8dbc71957312bbd3baea65848b545be9eae2a355'
+  const bytes = Buffer.from([255, 216, 255, 224])
+  const { readSteamLibraryIcon } = loadTs()('electron/steamLibraryIcon.ts')
+  await fs.mkdir(dir, { recursive: true })
+  await fs.writeFile(path.join(dir, 'library_header.jpg'), bytes)
+  assert.equal(await readSteamLibraryIcon(root, '730'), undefined)
+  await fs.writeFile(path.join(dir, `${hash}.jpg`), bytes)
+  assert.deepEqual(await readSteamLibraryIcon(root, '730'), { hash, dataUrl: `data:image/jpeg;base64,${bytes.toString('base64')}` })
+  assert.equal(await readSteamLibraryIcon(root, '../730'), undefined)
+  await fs.writeFile(path.join(dir, `${'a'.repeat(40)}.jpg`), bytes)
+  assert.equal(await readSteamLibraryIcon(root, '730'), undefined)
+})

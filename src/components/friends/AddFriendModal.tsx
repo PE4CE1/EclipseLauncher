@@ -74,7 +74,6 @@ export function AddFriendDialog({embedded=false,onClose,onVisit}:{embedded?:bool
       }
       const ownCode=(current.friendCode||myCode).toUpperCase().replace(/\s+/g,'')
       if(normalized===ownCode||normalized===(current.userUid||'').toUpperCase()||(ownCode&&normalized.replace(/^ECL-/,'')===ownCode.replace(/^ECL-/,''))){setError(t('cannotAddSelf'));return}
-      if(current.eclipseFriends?.some(friend=>friend.id.toLowerCase()===text.toLowerCase()||friend.friendCode?.toUpperCase()===normalized)){setError(t('alreadyFriends'));return}
       const result=await addFriendByCode(text)
       if(!mounted.current)return
       if(result.success){

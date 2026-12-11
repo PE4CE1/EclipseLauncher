@@ -1,4 +1,71 @@
-// Sound synthesis service for customizable UI sounds via Web Audio API
+import justMaybe from '../assets/notifications/just-maybe.ogg?url'
+import meToo from '../assets/notifications/me-too.ogg?url'
+import softMessage from '../assets/notifications/soft-message.wav?url'
+import messagePop from '../assets/notifications/message-pop.wav?url'
+import glassChime from '../assets/notifications/glass-chime.wav?url'
+import softBell from '../assets/notifications/soft-bell.wav?url'
+
+export type SoundPreset = { id: string; name: string; desc: string }
+export const DEFAULT_NOTIFICATION_SOUND = 'just_maybe'
+export const DEFAULT_CHAT_NOTIFICATION_SOUND = 'me_too'
+
+const presets = [
+  { id: DEFAULT_NOTIFICATION_SOUND, url: justMaybe, name: 'Just Maybe', en: 'Default for general notifications', de: 'Standard für allgemeine Benachrichtigungen' },
+  { id: DEFAULT_CHAT_NOTIFICATION_SOUND, url: meToo, name: 'Me Too!', en: 'Default for friend messages', de: 'Standard für Nachrichten von Freunden' },
+  { id: 'eclipse_calm', url: softMessage, name: 'Soft Message', en: 'A short, soft notification tone', de: 'Ein kurzer, sanfter Nachrichtenton' },
+  { id: 'minimal_pop', url: messagePop, name: 'Message Pop', en: 'A quick, crisp pop', de: 'Ein kurzer, klarer Pop' },
+  { id: 'cosmic_shimmer', url: glassChime, name: 'Glass Chime', en: 'A bright bell tone', de: 'Ein heller Glockenton' },
+  { id: 'soft_velvet', url: softBell, name: 'Soft Bell', en: 'Two gentle bell notes', de: 'Zwei sanfte Glockentöne' },
+]
+
+const legacyPresets = new Map([
+  ['arcade_chime', 'minimal_pop'],
+  ['cyber_pulse', 'cosmic_shimmer'],
+  ['birch_tap', 'minimal_pop'],
+  ['copper_bell', 'soft_velvet'],
+  ['paper_tap', 'eclipse_calm'],
+])
+
+export function getNotificationSoundPresetId(id = DEFAULT_NOTIFICATION_SOUND): string {
+  if (id === 'silent') return id
+  const resolved = legacyPresets.get(id) ?? id
+  return presets.find(preset => preset.id === resolved)?.id ?? DEFAULT_NOTIFICATION_SOUND
+}
+
+export function getSoundPresets(lang: 'en' | 'de' = 'en'): SoundPreset[] {
+  return [
+    ...presets.map(preset => ({ id: preset.id, name: preset.name, desc: preset[lang] })),
+    { id: 'silent', name: lang === 'de' ? 'Stumm' : 'Silent', desc: lang === 'de' ? 'Kein Ton' : 'No sound' },
+  ]
+}
+
+export const SOUND_PRESETS = getSoundPresets('en')
+let cue: HTMLAudioElement | undefined
+let cueUrl: string | undefined
+
+export function getNotificationVolume(volume?: number): number {
+  return typeof volume === 'number' && Number.isFinite(volume) ? Math.max(0, Math.min(100, Math.round(volume))) : 100
+}
+
+export function playNotificationSound(presetId?: string, volume?: number): void {
+  const selected = getNotificationSoundPresetId(presetId)
+  const level = getNotificationVolume(volume)
+  if (selected === 'silent' || level === 0 || typeof Audio === 'undefined') return
+  const url = presets.find(preset => preset.id === selected)?.url ?? justMaybe
+  try {
+    // Reuse a single player. Repeated previews do not stack or keep other sounds decoded.
+    cue ??= new Audio()
+    cue.pause()
+    if (cueUrl !== url) { cue.src = url; cueUrl = url }
+    cue.volume = level / 100
+    cue.currentTime = 0
+    void cue.play().catch(() => {})
+  } catch { /* Audio may be unavailable while the window is closing. */ }
+}
+
+export function playNotificationChime(presetId?: string) {
+  playNotificationSound(presetId)
+}
 
 let audioCtx: AudioContext | null = null
 
@@ -14,224 +81,6 @@ function getAudioContext(): AudioContext | null {
     audioCtx.resume().catch(() => {})
   }
   return audioCtx
-}
-
-export type SoundPreset = {
-  id: string
-  name: string
-  desc: string
-}
-
-export function getSoundPresets(lang: 'en' | 'de' = 'en'): SoundPreset[] {
-  if (lang === 'de') {
-    return [
-      { id: 'eclipse_calm', name: 'Eclipse Calm (Standard)', desc: 'Ultra-entspannter, warmer Akustik-Akkord (Sehr weich)' },
-      { id: 'cosmic_shimmer', name: 'Cosmic Shimmer', desc: 'Kristalliner Sternen-Chime mit sanftem Nachklang' },
-      { id: 'minimal_pop', name: 'Minimal Pop', desc: 'Dezenter, knackiger Glas-Bubble-Ton' },
-      { id: 'soft_velvet', name: 'Soft Velvet', desc: 'Tiefer, warmer Marimba-Doppelton' },
-      { id: 'arcade_chime', name: 'Retro Chime', desc: 'Klassischer, harmonischer 8-Bit Chime' },
-      { id: 'cyber_pulse', name: 'Cyber Pulse', desc: 'Futuristischer Sci-Fi-Blip' },
-      { id: 'silent', name: 'Stumm (Silent)', desc: 'Kein Sound bei Benachrichtigungen' },
-    ]
-  }
-
-  return [
-    { id: 'eclipse_calm', name: 'Eclipse Calm (Default)', desc: 'Ultra-relaxed, warm acoustic chord (Very soft)' },
-    { id: 'cosmic_shimmer', name: 'Cosmic Shimmer', desc: 'Crystalline celestial chime with gentle shimmer' },
-    { id: 'minimal_pop', name: 'Minimal Pop', desc: 'Subtle, crisp glass bubble tone' },
-    { id: 'soft_velvet', name: 'Soft Velvet', desc: 'Deep, warm acoustic marimba double note' },
-    { id: 'arcade_chime', name: 'Retro Chime', desc: 'Classic, harmonic 8-bit chime' },
-    { id: 'cyber_pulse', name: 'Cyber Pulse', desc: 'Futuristic sci-fi blip' },
-    { id: 'silent', name: 'Silent', desc: 'No sound on notifications' },
-  ]
-}
-
-export const SOUND_PRESETS = getSoundPresets('en')
-
-/**
- * Play a specific sound preset by ID
- */
-export function playNotificationSound(presetId: string = 'eclipse_calm') {
-  if (presetId === 'silent') return
-
-  const ctx = getAudioContext()
-  if (!ctx) return
-
-  const now = ctx.currentTime
-
-  switch (presetId) {
-    case 'cosmic_shimmer': {
-      const master = ctx.createGain()
-      master.gain.setValueAtTime(0.12, now)
-      master.connect(ctx.destination)
-
-      const freqs = [523.25, 783.99, 1046.5] // C5, G5, C6
-      freqs.forEach((f, i) => {
-        const osc = ctx.createOscillator()
-        const g = ctx.createGain()
-        osc.type = 'sine'
-        osc.frequency.setValueAtTime(f, now + i * 0.03)
-        g.gain.setValueAtTime(0.0001, now + i * 0.03)
-        g.gain.exponentialRampToValueAtTime(0.1 / (i + 1), now + i * 0.03 + 0.025)
-        g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.03 + 0.6)
-        osc.connect(g)
-        g.connect(master)
-        osc.start(now + i * 0.03)
-        osc.stop(now + i * 0.03 + 0.6)
-      })
-      break
-    }
-
-    case 'minimal_pop': {
-      const osc = ctx.createOscillator()
-      const g = ctx.createGain()
-      osc.type = 'sine'
-      osc.frequency.setValueAtTime(320, now)
-      osc.frequency.exponentialRampToValueAtTime(750, now + 0.02)
-      osc.frequency.exponentialRampToValueAtTime(400, now + 0.06)
-
-      g.gain.setValueAtTime(0.0001, now)
-      g.gain.exponentialRampToValueAtTime(0.18, now + 0.015)
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.1)
-
-      osc.connect(g)
-      g.connect(ctx.destination)
-      osc.start(now)
-      osc.stop(now + 0.1)
-      break
-    }
-
-    case 'soft_velvet': {
-      const filter = ctx.createBiquadFilter()
-      filter.type = 'lowpass'
-      filter.frequency.setValueAtTime(700, now)
-      filter.connect(ctx.destination)
-
-      const notes = [261.63, 392.0] // C4, G4
-      notes.forEach((f, i) => {
-        const osc = ctx.createOscillator()
-        const g = ctx.createGain()
-        osc.type = 'triangle'
-        osc.frequency.setValueAtTime(f, now + i * 0.06)
-
-        g.gain.setValueAtTime(0.0001, now + i * 0.06)
-        g.gain.exponentialRampToValueAtTime(0.18, now + i * 0.06 + 0.02)
-        g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.06 + 0.45)
-
-        osc.connect(g)
-        g.connect(filter)
-        osc.start(now + i * 0.06)
-        osc.stop(now + i * 0.06 + 0.45)
-      })
-      break
-    }
-
-    case 'arcade_chime': {
-      const notes = [523.25, 659.25, 783.99] // C5, E5, G5
-      notes.forEach((f, i) => {
-        const osc = ctx.createOscillator()
-        const g = ctx.createGain()
-        osc.type = 'square'
-        osc.frequency.setValueAtTime(f, now + i * 0.04)
-
-        g.gain.setValueAtTime(0.0001, now + i * 0.04)
-        g.gain.exponentialRampToValueAtTime(0.04, now + i * 0.04 + 0.01)
-        g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.04 + 0.18)
-
-        osc.connect(g)
-        g.connect(ctx.destination)
-        osc.start(now + i * 0.04)
-        osc.stop(now + i * 0.04 + 0.18)
-      })
-      break
-    }
-
-    case 'cyber_pulse': {
-      const osc = ctx.createOscillator()
-      const g = ctx.createGain()
-      osc.type = 'sawtooth'
-      osc.frequency.setValueAtTime(350, now)
-      osc.frequency.exponentialRampToValueAtTime(880, now + 0.08)
-
-      const filter = ctx.createBiquadFilter()
-      filter.type = 'lowpass'
-      filter.frequency.setValueAtTime(1600, now)
-
-      g.gain.setValueAtTime(0.0001, now)
-      g.gain.exponentialRampToValueAtTime(0.08, now + 0.02)
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.25)
-
-      osc.connect(filter)
-      filter.connect(g)
-      g.connect(ctx.destination)
-      osc.start(now)
-      osc.stop(now + 0.25)
-      break
-    }
-
-    case 'eclipse_calm':
-    default: {
-      // Standard & Best: Ultra-relaxed warm Major triad (A4 -> C#5 -> E5)
-      const filter = ctx.createBiquadFilter()
-      filter.type = 'lowpass'
-      filter.frequency.setValueAtTime(1100, now)
-      filter.Q.setValueAtTime(0.5, now)
-      filter.connect(ctx.destination)
-
-      const masterGain = ctx.createGain()
-      masterGain.gain.setValueAtTime(0.12, now)
-      masterGain.connect(filter)
-
-      // Note 1: A4 (440 Hz)
-      const osc1 = ctx.createOscillator()
-      const gain1 = ctx.createGain()
-      osc1.type = 'sine'
-      osc1.frequency.setValueAtTime(440, now)
-      gain1.gain.setValueAtTime(0.0001, now)
-      gain1.gain.exponentialRampToValueAtTime(0.12, now + 0.035)
-      gain1.gain.exponentialRampToValueAtTime(0.0001, now + 0.45)
-      osc1.connect(gain1)
-      gain1.connect(masterGain)
-      osc1.start(now)
-      osc1.stop(now + 0.45)
-
-      // Note 2: C#5 (554.37 Hz)
-      const note2Start = now + 0.04
-      const osc2 = ctx.createOscillator()
-      const gain2 = ctx.createGain()
-      osc2.type = 'sine'
-      osc2.frequency.setValueAtTime(554.37, note2Start)
-      gain2.gain.setValueAtTime(0.0001, note2Start)
-      gain2.gain.exponentialRampToValueAtTime(0.1, note2Start + 0.035)
-      gain2.gain.exponentialRampToValueAtTime(0.0001, note2Start + 0.5)
-      osc2.connect(gain2)
-      gain2.connect(masterGain)
-      osc2.start(note2Start)
-      osc2.stop(note2Start + 0.5)
-
-      // Note 3: E5 (659.25 Hz)
-      const note3Start = now + 0.08
-      const osc3 = ctx.createOscillator()
-      const gain3 = ctx.createGain()
-      osc3.type = 'sine'
-      osc3.frequency.setValueAtTime(659.25, note3Start)
-      gain3.gain.setValueAtTime(0.0001, note3Start)
-      gain3.gain.exponentialRampToValueAtTime(0.08, note3Start + 0.035)
-      gain3.gain.exponentialRampToValueAtTime(0.0001, note3Start + 0.55)
-      osc3.connect(gain3)
-      gain3.connect(masterGain)
-      osc3.start(note3Start)
-      osc3.stop(note3Start + 0.55)
-      break
-    }
-  }
-}
-
-/**
- * Default notification chime wrapper (uses current preset)
- */
-export function playNotificationChime(presetId?: string) {
-  playNotificationSound(presetId || 'eclipse_calm')
 }
 
 /**

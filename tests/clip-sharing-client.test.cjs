@@ -36,6 +36,8 @@ test('quick sharing preserves drafts including cuts, crop and all audio channels
  const clip={filePath:'original.mp4',title:'Original title',editDraft:{state}}
  assert.deepEqual(clipExportRequest(clip),{filePath:'original.mp4',suggestedName:'Edited title',trimStart:1,trimEnd:8,cuts:state.cuts,gameVolume:.65,micVolume:0,discordVolume:.2,output:'portrait',cropX:.3})
  assert.deepEqual(clipExportRequest({...clip,editDraft:undefined}),{filePath:'original.mp4',suggestedName:'Original title'})
+ assert.deepEqual(clipExportRequest({...clip,editDraft:undefined,outroByDefault:true}),{filePath:'original.mp4',suggestedName:'Original title',outro:true})
+ assert.equal(clipExportRequest({...clip,outroByDefault:true}).outro,undefined,'An existing draft can turn off the default outro')
  assert.equal(clipExportRequest(clip,{...state,title:'Current unsaved title'}).suggestedName,'Current unsaved title')
 })
 

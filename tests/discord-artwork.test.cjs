@@ -38,6 +38,13 @@ test('Steam icon lookup coalesces app ID requests, validates identity and caches
   assert.equal(f.calls.length, 1)
 })
 
+test('Discord selects verified vertical store art before the tiny Steam icon', async () => {
+  const f = fixture(), result = f.fetchSteamGameIcon(236390)
+  const vertical = 'a'.repeat(40) + '/hero_capsule_2x.jpg'
+  f.calls[0].respond({ response: { store_items: [{ appid: 236390, assets: { community_icon: 'b'.repeat(40), hero_capsule_2x: vertical } }] } })
+  assert.equal((await result).imageUrl, 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/236390/' + vertical)
+})
+
 test('invalid IDs and malicious icon paths never become external image URLs', async () => {
   const f = fixture()
   for (const id of [NaN, -1, 0, 3.5, Infinity]) assert.equal(await f.fetchSteamGameIcon(id), null)

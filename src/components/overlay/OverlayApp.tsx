@@ -13,7 +13,8 @@ import { normalizeOverlayPositions, sameOverlayPositions } from './overlayGeomet
 import { OverlayWidget } from './OverlayWidget'
 import './overlay-widgets.css'
 import { createPerformanceMetricsSelector } from '../../services/performanceMetrics'
-import { resolveGameCrosshair, identifyCrosshairGame } from '../../services/gameCrosshairs'
+import { identifyCrosshairGame } from '../../services/gameCrosshairs'
+import { resolveGameProfile, resolveProfileCrosshair } from '../../services/gameProfiles'
 import { CS2Stats } from './widgets/CS2Stats'
 
 function LivePerformance({ pid, ...props }: Omit<Parameters<typeof Performance>[0], 'metrics'> & { pid?: number }) {
@@ -165,35 +166,30 @@ export function OverlayApp() {
             language: newSettings.language,
           }
           setInitialSettings((prev: any) => ({ ...prev, ...normalized }))
-          const crosshairChanged = ['overlayCrosshair','crosshairConfig','overlayGameCrosshairs'].some(key => key in newSettings)
-          const mergeGameSettings = (prev: any) => {
+          const crosshairChanged = ['overlayCrosshair','crosshairConfig','overlayGameCrosshairs','gameProfiles'].some(key => key in newSettings)
+          const mergeGameSettings = (prev: any, resolvePreview = false) => {
             if (!prev) return prev
-            const crosshair = crosshairChanged ? resolveGameCrosshair(newSettings, prev) : {
+            const profile = resolveGameProfile(newSettings.gameProfiles, prev)
+            const crosshair = crosshairChanged && resolvePreview ? resolveProfileCrosshair(newSettings, prev, profile) : {
               enabled: prev.settings?.crosshair ?? prev.settings?.overlayCrosshair,
               config: prev.settings?.crosshairConfig,
             }
             return { ...prev, settings: { ...prev.settings, ...normalized,
+              performance: profile?.performance ?? normalized.performance ?? prev.settings?.performance,
+              cps: profile?.cps ?? normalized.cps ?? prev.settings?.cps,
+              overlayMedia: profile?.media ?? normalized.overlayMedia ?? prev.settings?.overlayMedia,
+              metrics: newSettings.overlayMetrics && profile?.overlayLayout
+                ? { ...newSettings.overlayMetrics, layout: profile.overlayLayout } : newSettings.overlayMetrics ?? prev.settings?.metrics,
               crosshair: crosshair.enabled, overlayCrosshair: crosshair.enabled, crosshairConfig: crosshair.config,
             } }
           }
-          setEditGameData(mergeGameSettings)
-          setActiveGame(mergeGameSettings)
+          setEditGameData((previous: any) => mergeGameSettings(previous, true))
+          // The main process resolves the live game profile from one settings snapshot.
+          setActiveGame((previous: any) => mergeGameSettings(previous))
         }
       }))
     }
 
-
-    if ((window.electronAPI as any)?.onRLMMRUpdate) {
-      let revision = 0
-      cleanups.push((window.electronAPI as any).onRLMMRUpdate((data: any) => {
-        revision++
-        setRlData(data)
-      }))
-      const requested = revision
-      let active = true
-      void window.electronAPI?.getRLState?.().then(data => { if (active && revision === requested) setRlData(data) }).catch(() => {})
-      cleanups.push(() => { active = false })
-    }
 
     if (window.electronAPI?.onOverlayEditStart) {
       cleanups.push(window.electronAPI.onOverlayEditStart((gameData: any) => {
@@ -230,6 +226,7 @@ export function OverlayApp() {
             thumbnailUrl: data.thumbnailUrl || data.thumbnailDataUrl,
             status: data.status, language: data.language,
             color: data.color || initialSettings?.overlayClipToastColor || '#ff6600',
+            position: data.position,
           })
         }
       }))
@@ -249,6 +246,7 @@ export function OverlayApp() {
             thumbnailUrl: d.thumbnailUrl || d.thumbnailDataUrl,
             status: d.status, language: d.language,
             color: d.color || initialSettings?.overlayClipToastColor || '#ff6600',
+            position: d.position,
           })
         }
         if (state.gameData) {
@@ -395,7 +393,7 @@ export function OverlayApp() {
     rlControllerScale: ds.rlControllerScale ?? initialSettings?.rlControllerScale ?? 80,
     metrics: ds.metrics || initialSettings?.overlayMetrics || { fps: true, cpu: true, ram: true, gpu: true, ping: false, time: true, layout: 'vertical' },
     crosshairConfig: ds.crosshairConfig || initialSettings?.crosshairConfig,
-    steamProfileUrl: ds.steamProfileUrl || initialSettings?.steamProfileUrl,
+    steamProfileUrl: ds.steamProfileUrl,
     rlScoreboardKeyCtrl: ds.rlScoreboardKeyCtrl || initialSettings?.rlScoreboardKeyCtrl || 'Button 8',
     rlSteamAvatarScale: ds.rlSteamAvatarScale ?? initialSettings?.rlSteamAvatarScale ?? 85,
     overlayMedia: resolveBool('overlayMedia', 'overlayMedia'),
@@ -404,34 +402,39 @@ export function OverlayApp() {
     overlayMediaVisualizer: ds.overlayMediaVisualizer !== false && initialSettings?.overlayMediaVisualizer !== false,
   }
 
-  // Allow clicking buttons on interactive widgets (e.g. Media Player) ONLY when media widget is active
+  const needsRocketLeague = settings.rlHud && (editMode || displayGame?.name === 'Rocket League')
+  useEffect(() => {
+    if (!needsRocketLeague) { setRlData(null); return }
+    let active = true, revision = 0
+    const unsubscribe = window.electronAPI?.onRLMMRUpdate?.(data => { revision++; setRlData(data) })
+    void window.electronAPI?.getRLState?.().then(data => { if (active && revision === 0) setRlData(data) }).catch(() => {})
+    return () => { active = false; unsubscribe?.() }
+  }, [needsRocketLeague])
+
+  // Hit-test at most once per displayed frame, even with a high-rate mouse.
   useEffect(() => {
     if (editMode || !settings.overlayMedia) return
 
     let wasOverInteractive = false
-    const onMouseMove = (e: MouseEvent) => {
-      const mediaEl = document.getElementById('widget-media')
-      if (!mediaEl) {
-        if (wasOverInteractive) {
-          wasOverInteractive = false
-          window.electronAPI?.setOverlayIgnoreMouse?.(true)
-        }
-        return
-      }
-
-      const rect = mediaEl.getBoundingClientRect()
-      const isOver = e.clientX >= rect.left - 8 && e.clientX <= rect.right + 8 &&
-                     e.clientY >= rect.top - 8 && e.clientY <= rect.bottom + 8
-
-      if (isOver !== wasOverInteractive) {
-        wasOverInteractive = isOver
-        window.electronAPI?.setOverlayIgnoreMouse?.(!isOver)
-      }
+    let frame: number | undefined
+    let x = 0, y = 0
+    const hitTest = () => {
+      frame = undefined
+      const rect = document.getElementById('widget-media')?.getBoundingClientRect()
+      const isOver = !!rect && x >= rect.left - 8 && x <= rect.right + 8 && y >= rect.top - 8 && y <= rect.bottom + 8
+      if (isOver === wasOverInteractive) return
+      wasOverInteractive = isOver
+      window.electronAPI?.setOverlayIgnoreMouse?.(!isOver)
+    }
+    const onMouseMove = (event: MouseEvent) => {
+      x = event.clientX; y = event.clientY
+      if (frame === undefined) frame = requestAnimationFrame(hitTest)
     }
 
     window.addEventListener('mousemove', onMouseMove, { passive: true })
     return () => {
       window.removeEventListener('mousemove', onMouseMove)
+      if (frame !== undefined) cancelAnimationFrame(frame)
       window.electronAPI?.setOverlayIgnoreMouse?.(true)
     }
   }, [editMode, settings.overlayMedia])
@@ -587,7 +590,6 @@ export function OverlayApp() {
         />
       )}
 
-      {/* Clip Saved Toast Notification Overlay (bottom-right) */}
       {clipToast && (
         <ClipToastOverlay
           key={clipToast.id}

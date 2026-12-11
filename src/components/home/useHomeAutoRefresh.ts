@@ -4,9 +4,8 @@ import { useUIStore } from '../../store/uiStore'
 import { isDiscoveryRefreshDue } from '../../services/discoveryRefresh'
 
 /** Refresh in place while Home is in use, with no requests while tabbed out. */
-export function useHomeAutoRefresh() {
+export function useHomeAutoRefresh(home: boolean) {
   const client = useQueryClient()
-  const home = useUIStore(state => state.activeView === 'home')
   const covered = useUIStore(state => state.isGameModalOpen)
   useEffect(() => {
     if (!home || covered) return

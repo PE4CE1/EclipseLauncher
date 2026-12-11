@@ -1,6 +1,8 @@
 import { DropdownSurface } from '../shared/DropdownSurface'
+import { layoutRect, layoutViewport } from '../../services/layoutCoordinates'
 import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react'
-import { getNonSteamArtwork } from '../../services/nonSteamArtwork'
+import { getCachedLibraryArtwork, getLibraryArtworkKey, invalidateLibraryArtwork, resolveLibraryArtwork, type ArtworkGame } from '../../services/libraryArtwork'
+import { getSidebarGameDetails, isSidebarGamePlaying, SIDEBAR_GAME_LIMIT, sidebarGameNameKey as normalize, sortSidebarGames } from '../../services/sidebarGames'
 import { motion, AnimatePresence } from 'framer-motion'
 import { createPortal } from 'react-dom'
 import { QuickAccess } from './QuickAccess'
@@ -15,18 +17,15 @@ import { useUIStore } from '../../store/uiStore'
 import { useGameStore } from '../../store/gameStore'
 import { useScanner } from '../../hooks/useScanner'
 import { useDownloadStore } from '../../store/downloadStore'
-import { getCoverUrl, getHeaderUrl, getCapsuleSmUrl, getPlaceholderCover, getMiniGamePreview } from '../../services/assetHelper'
-import { getHardcodedSteamId, isPlaceholderAppName, extractAppIdFromPlaceholder, getKnownSteamGameName, resolveGamePreviewImage, KNOWN_GAME_PREVIEWS } from '../../services/steamService'
 import { useTranslation } from '../../hooks/useTranslation'
 import { APP_DISPLAY_VERSION as APP_VERSION } from '../../services/updateService'
 import type { ActiveView, InstalledGame } from '../../types/game'
 import '../settings/settings-surfaces.css'
-import { isLocallyInstalled } from '../../services/gameInstallation'
 import { useShallow } from 'zustand/react/shallow'
 import { ProfileSummary } from './SidebarProfileSummary'
-import { useSteamAvatarFrame } from '../../hooks/useSteamAvatarFrame'
 import { buildProfileGames } from '../../services/profileModel'
 import { AppModeControl } from '../settings/AppModeControl'
+import { SidebarSelectionIndicator } from './SidebarSelectionIndicator'
 
 interface NavItem {
   id: ActiveView
@@ -34,98 +33,25 @@ interface NavItem {
   icon: LucideIcon
 }
 
-/** Small icon for a game in the sidebar list with dynamic preview fallback */
-function GameIcon({ name, steamId, iconUrl }: { name: string; steamId?: number; iconUrl?: string }) {
-  const norm = name ? name.toLowerCase().trim() : ''
-  const knownPreview = getNonSteamArtwork(name)?.poster || (steamId && KNOWN_GAME_PREVIEWS[steamId]) || (norm && KNOWN_GAME_PREVIEWS[norm]) || null
+function GameIcon({ game }: { game: ArtworkGame }) {
+  const [artwork, setArtwork] = useState(() => getCachedLibraryArtwork(game, 'sidebar'))
+  useEffect(() => {
+    if (artwork) return
+    let mounted = true
+    void resolveLibraryArtwork(game, undefined, 'sidebar').then(result => { if (mounted && result) setArtwork(result) }).catch(() => {})
+    return () => { mounted = false }
+  }, [artwork, game])
 
-  const normalSources = React.useMemo(() => {
-    if (knownPreview) return [knownPreview]
-    const list: string[] = []
-    if (steamId) {
-      list.push(getHeaderUrl(steamId))
-    }
-    const cleanIcon = (iconUrl && !iconUrl.includes('capsule_') && !iconUrl.includes('tiny_image')) ? iconUrl : undefined
-    if (cleanIcon && !list.includes(cleanIcon)) {
-      list.push(cleanIcon)
-    }
-    return list
-  }, [steamId, iconUrl, knownPreview])
+  if (artwork?.url) return <img src={artwork.url} alt="" decoding="async" loading="lazy"
+    className="w-6 h-6 rounded flex-shrink-0 object-contain"
+    onError={() => {
+      invalidateLibraryArtwork(game, artwork.url, 'sidebar')
+      setArtwork(undefined)
+    }} />
 
-  const [normalIndex, setNormalIndex] = React.useState(0)
-  const [normalFailed, setNormalFailed] = React.useState(false)
-  const [previewUrl, setPreviewUrl] = React.useState<string | null>(null)
-  const [previewFailed, setPreviewFailed] = React.useState(false)
-
-  // Reset state when game identity changes
-  React.useEffect(() => {
-    setNormalIndex(0)
-    setNormalFailed(false)
-    setPreviewUrl(null)
-    setPreviewFailed(false)
-  }, [steamId, iconUrl, name])
-
-  // When normal sources fail or are empty, dynamically fetch preview
-  React.useEffect(() => {
-    if (knownPreview) return
-    if (normalSources.length === 0 || normalFailed) {
-      let isMounted = true
-      resolveGamePreviewImage(name, steamId).then(img => {
-        if (isMounted) {
-          if (img) setPreviewUrl(img)
-          else setPreviewFailed(true)
-        }
-      }).catch(() => {
-        if (isMounted) setPreviewFailed(true)
-      })
-      return () => { isMounted = false }
-    }
-  }, [normalSources.length, normalFailed, knownPreview, name, steamId])
-
-  const handleNormalError = () => {
-    if (normalIndex < normalSources.length - 1) {
-      setNormalIndex(i => i + 1)
-    } else {
-      setNormalFailed(true)
-    }
-  }
-
-  const handlePreviewError = () => {
-    setPreviewFailed(true)
-  }
-
-  // 1. If normal sources have not failed and are available:
-  if (!normalFailed && normalIndex < normalSources.length && normalSources[normalIndex]) {
-    return (
-      <img
-        key={normalSources[normalIndex]}
-        src={normalSources[normalIndex]}
-        alt={name}
-        className="w-6 h-6 rounded flex-shrink-0 object-cover border border-white/10 bg-zinc-900 shadow-sm"
-        onError={handleNormalError}
-      />
-    )
-  }
-
-  // 2. If normal sources failed (or were empty), but previewUrl resolved and hasn't failed:
-  if (previewUrl && !previewFailed) {
-    return (
-      <img
-        key={previewUrl}
-        src={previewUrl}
-        alt={name}
-        className="w-6 h-6 rounded flex-shrink-0 object-cover border border-white/10 bg-zinc-900 shadow-sm"
-        onError={handlePreviewError}
-      />
-    )
-  }
-
-  // 3. Fallback: Sleek minimalist controller icon (NEVER the browser broken image icon, and NEVER single-letter badges)
-  return (
-    <div className="w-6 h-6 rounded flex-shrink-0 bg-gradient-to-br from-zinc-800 to-zinc-950 border border-white/10 flex items-center justify-center shadow-sm">
-      <Gamepad2 className="w-3.5 h-3.5 text-zinc-400" />
-    </div>
-  )
+  return <div className="w-6 h-6 rounded flex-shrink-0 bg-gradient-to-br from-zinc-800 to-zinc-950 border border-white/10 flex items-center justify-center shadow-sm">
+    <Gamepad2 className="w-3.5 h-3.5 text-zinc-400" />
+  </div>
 }
 
 interface SidebarGameCardProps {
@@ -149,27 +75,21 @@ const SidebarGameCard = React.memo(function SidebarGameCard({
   onThreeDotsClick,
   manageTitle
 }: SidebarGameCardProps) {
-  const isRoblox = game.name?.toLowerCase() === 'roblox' || game.id === 'roblox' || game.steamId === 999001
-  const steamId = game.steamId ?? (game.platform === 'steam' && game.appId ? Number(game.appId) : (isRoblox ? 999001 : (extractAppIdFromPlaceholder(game.name, game.appId) || (game.name ? getHardcodedSteamId(game.name) : undefined) || undefined)))
-  const displayName = (isPlaceholderAppName(game.name, game.appId || steamId) && steamId)
-    ? (getKnownSteamGameName(steamId) || game.name)
-    : game.name
-  const cleanGameIcon = (game.iconUrl && !game.iconUrl.includes('capsule_') && !game.iconUrl.includes('tiny_image')) ? game.iconUrl : undefined
-  const iconUrl = cleanGameIcon || (steamId ? getHeaderUrl(steamId) : undefined)
-
+  const { steamId, name: displayName } = getSidebarGameDetails(game)
+  const artworkGame = useMemo(() => ({ ...game, steamId, name: displayName }), [game, steamId, displayName])
   return (
     <div
       id={`sidebar-game-${game.id}`}
       onContextMenu={(e) => onContextMenu(e, game)}
       onMouseDown={(e) => {
         if (e.button === 0) {
-          onOpenDetails(steamId || (isRoblox ? 999001 : 0), displayName)
+          onOpenDetails(steamId || 0, displayName)
         }
       }}
       onClick={(e) => {
         e.preventDefault()
       }}
-      className={`sidebar-game-item w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-all group text-left cursor-pointer relative ${
+      className={`sidebar-game-item min-w-0 w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-all group text-left cursor-pointer relative ${
         isSelected ? 'active' : ''
       } ${
         isPlaying
@@ -179,8 +99,8 @@ const SidebarGameCard = React.memo(function SidebarGameCard({
             : 'hover:bg-white/[0.04]'
       } ${isMenuOpen ? 'bg-white/[0.08] ring-1 ring-white/10' : ''}`}
     >
-      <GameIcon name={displayName} steamId={steamId} iconUrl={iconUrl} />
-      <span className={`text-xs transition-colors truncate flex-1 ${
+      <GameIcon key={getLibraryArtworkKey(artworkGame, 'sidebar')} game={artworkGame} />
+      <span className={`min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere] text-xs leading-[1.35] transition-colors ${
         isPlaying
           ? 'text-white font-bold'
           : isSelected
@@ -209,19 +129,16 @@ const SidebarGameCard = React.memo(function SidebarGameCard({
       >
         <MoreVertical size={13} />
       </button>
+      {isSelected && <span className="sidebar-border-trace" aria-hidden="true" />}
     </div>
   )
 })
 
 export function Sidebar() {
-  useSteamAvatarFrame()
   const { 
     activeView, 
     setActiveView, 
     setIsSearchOpen, 
-    updateStatus, 
-    updateProgress, 
-    updateInfo, 
     isFriendsOpen, 
     setIsFriendsOpen, 
     openGameDetails, 
@@ -229,25 +146,30 @@ export function Sidebar() {
     isGameModalOpen,
     selectedGameId,
     selectedGameName
-  } = useUIStore(useShallow(({ activeView, setActiveView, setIsSearchOpen, updateStatus, updateProgress, updateInfo, isFriendsOpen, setIsFriendsOpen, openGameDetails, showNotification, isGameModalOpen, selectedGameId, selectedGameName }) => ({ activeView, setActiveView, setIsSearchOpen, updateStatus, updateProgress, updateInfo, isFriendsOpen, setIsFriendsOpen, openGameDetails, showNotification, isGameModalOpen, selectedGameId, selectedGameName })))
-  const { installedGames, library, isScanning, scanMessage, settings, activeGame, toggleFavorite, favoriteIds, removeFromLibrary, stopPlaySession } = useGameStore(useShallow(({ installedGames, library, isScanning, scanMessage, settings, activeGame, toggleFavorite, favoriteIds, removeFromLibrary, stopPlaySession }) => ({ installedGames, library, isScanning, scanMessage, settings, activeGame, toggleFavorite, favoriteIds, removeFromLibrary, stopPlaySession })))
+  } = useUIStore(useShallow(({ activeView, setActiveView, setIsSearchOpen, isFriendsOpen, setIsFriendsOpen, openGameDetails, showNotification, isGameModalOpen, selectedGameId, selectedGameName }) => ({ activeView, setActiveView, setIsSearchOpen, isFriendsOpen, setIsFriendsOpen, openGameDetails, showNotification, isGameModalOpen, selectedGameId, selectedGameName })))
+  const { installedGames, library, isScanning, scanMessage, settings, activeGame, toggleFavorite, favoriteIds, removeFromLibrary, stoppingGame } = useGameStore(useShallow(({ installedGames, library, isScanning, scanMessage, settings, activeGame, toggleFavorite, favoriteIds, removeFromLibrary, stoppingGame }) => ({ installedGames, library, isScanning, scanMessage, settings, activeGame, toggleFavorite, favoriteIds, removeFromLibrary, stoppingGame })))
   
   // Calculate total library size (installed + custom uninstalled games)
   const totalLibraryCount = useMemo(() => {
     return buildProfileGames(library, installedGames).length
   }, [installedGames, library])
 
-  const { scan, launchGame } = useScanner()
-  const downloads = useDownloadStore(state => state.downloads)
-  const { activeDownloadCount, avgDownloadProgress, hasExtracting } = useMemo(() => {
-    const active = Object.values(downloads).filter(d => d.status !== 'done')
-    const count = active.length
-    const avg = count > 0
-      ? Math.round((active.reduce((acc, d) => acc + (d.progress || 0), 0) / count) * 100)
-      : 0
-    const extracting = active.some(d => d.status === 'extracting')
-    return { activeDownloadCount: count, avgDownloadProgress: avg, hasExtracting: extracting }
-  }, [downloads])
+  const { scan, launchGame, stopGame } = useScanner()
+  const downloadProgress = useDownloadStore(useShallow(({ downloads }) => {
+    let count = 0, sum = 0, transferred = 0, total = 0, extracting = false
+    for (const download of Object.values(downloads)) {
+      if (download.status === 'extracting') extracting = true
+      if (download.status !== 'downloading') continue
+      count++
+      const progress = Number.isFinite(download.progress) ? Math.max(0, Math.min(1, download.progress)) : 0
+      sum += progress
+      if (Number.isFinite(download.length) && download.length > 0) {
+        total += download.length
+        transferred += progress * download.length
+      }
+    }
+    return { percent: count ? Math.round((total ? transferred / total : sum / count) * 100) : null, extracting }
+  }))
 
   const { t, language } = useTranslation()
 
@@ -266,18 +188,20 @@ export function Sidebar() {
   useLayoutEffect(() => {
     if (!isProfileDropdownOpen) return
     const position = () => {
-      const anchor = document.getElementById('sidebar-profile-menu')?.getBoundingClientRect()
+      const trigger = document.getElementById('sidebar-profile-menu')
+      const viewport = layoutViewport()
+      const anchor = trigger && layoutRect(trigger, viewport.scale)
       const menu = profileMenuRef.current
       if (!anchor || !menu) return
       const material = getComputedStyle(menu)
       const insetX = parseFloat(material.borderLeftWidth) + parseFloat(material.paddingLeft)
       const insetY = parseFloat(material.borderTopWidth) + parseFloat(material.paddingTop)
-      const width = Math.min(anchor.width + insetX * 2, window.innerWidth - 4)
+      const width = Math.min(anchor.width + insetX * 2, viewport.width - 4)
       // Keep the copied profile content at its exact anchor position, including
       // the popup border. Clamping to 4px previously shifted it by one pixel.
-      const left = Math.max(2, Math.min(anchor.left - insetX, window.innerWidth - width - 2))
-      const top = Math.max(2, Math.min(anchor.top - insetY, window.innerHeight - 60))
-      Object.assign(menu.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${window.innerHeight - top - 4}px` })
+      const left = Math.max(2, Math.min(anchor.left - insetX, viewport.width - width - 2))
+      const top = Math.max(2, Math.min(anchor.top - insetY, viewport.height - 60))
+      Object.assign(menu.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${viewport.height - top - 4}px` })
       menu.setAttribute('data-positioned', '')
     }
     const focus = () => {
@@ -340,19 +264,21 @@ export function Sidebar() {
     e.stopPropagation()
     const menuWidth = 195
     const menuHeight = 160
-    const x = Math.min(e.clientX, window.innerWidth - menuWidth - 10)
-    const y = Math.min(e.clientY, window.innerHeight - menuHeight - 10)
+    const viewport = layoutViewport()
+    const x = Math.min(e.clientX / viewport.scale, viewport.width - menuWidth - 10)
+    const y = Math.min(e.clientY / viewport.scale, viewport.height - menuHeight - 10)
     setContextMenu({ game, x, y })
   }, [])
 
   const handleThreeDotsClick = useCallback((e: React.MouseEvent, game: InstalledGame) => {
     e.preventDefault()
     e.stopPropagation()
-    const rect = e.currentTarget.getBoundingClientRect()
+    const viewport = layoutViewport()
+    const rect = layoutRect(e.currentTarget, viewport.scale)
     const menuWidth = 195
     const menuHeight = 160
-    const x = Math.min(rect.right + 6, window.innerWidth - menuWidth - 10)
-    const y = Math.min(rect.top, window.innerHeight - menuHeight - 10)
+    const x = Math.min(rect.right + 6, viewport.width - menuWidth - 10)
+    const y = Math.min(rect.top, viewport.height - menuHeight - 10)
     setContextMenu({ game, x, y })
   }, [])
 
@@ -360,48 +286,21 @@ export function Sidebar() {
     openGameDetails(steamId, name)
   }, [openGameDetails])
 
-  const normalize = useCallback((str?: string) => str?.toLowerCase().replace(/[^a-z0-9]/g, '') || '', [])
-
-  const isGamePlaying = useCallback((g: any) => {
-    if (!activeGame) return false
-    const isRbx = g.name?.toLowerCase() === 'roblox' || g.id === 'roblox' || g.steamId === 999001
-    return !!(
-      (isRbx && (normalize(activeGame.name) === 'roblox' || activeGame.id === 'roblox' || activeGame.id === '999001' || activeGame.id === 'Roblox')) ||
-      normalize(activeGame.name) === normalize(g.name) ||
-      activeGame.id === String(g.steamId) ||
-      activeGame.id === g.launchUrl ||
-      activeGame.id === g.id
-    )
-  }, [activeGame, normalize])
-
-  const sortedGames = useMemo(() => {
-    return [...installedGames.filter(isLocallyInstalled)].sort((a, b) => {
-      const aPlaying = isGamePlaying(a)
-      const bPlaying = isGamePlaying(b)
-
-      if (aPlaying && !bPlaying) return -1
-      if (!aPlaying && bPlaying) return 1
-
-      // 1. Most recently played games first
-      const aLast = a.lastPlayed || 0
-      const bLast = b.lastPlayed || 0
-      if (aLast !== bLast) return bLast - aLast
-
-      // 2. Highest playtime descending
-      const aTime = a.playTimeMinutes || 0
-      const bTime = b.playTimeMinutes || 0
-      if (aTime !== bTime) return bTime - aTime
-
-      // 3. Alphabetical fallback
-      return (a.name || '').localeCompare(b.name || '')
-    })
-  }, [installedGames, isGamePlaying])
+  const sortedGames = useMemo(() => sortSidebarGames(installedGames, activeGame), [installedGames, activeGame])
+  const visibleGames = sortedGames.slice(0, SIDEBAR_GAME_LIMIT)
+  const selectedGameIndex = isGameModalOpen ? visibleGames.findIndex(game => {
+    const { steamId, name } = getSidebarGameDetails(game)
+    return (steamId && selectedGameId === steamId)
+      || (selectedGameName && (normalize(selectedGameName) === normalize(game.name) || normalize(selectedGameName) === normalize(name)))
+      || (selectedGameId && (selectedGameId === game.steamId || String(selectedGameId) === String(game.id)))
+  }) : -1
+  const selectedNav = !isGameModalOpen && NAV_ITEMS.some(item => item.id === activeView) ? `nav-${activeView}` : undefined
 
   const isPlayingSelected = contextMenu ? !!(activeGame && (normalize(activeGame.name) === normalize(contextMenu.game.name) || activeGame.id === String(contextMenu.game.steamId) || activeGame.id === contextMenu.game.launchUrl || activeGame.id === contextMenu.game.id)) : false
   const isFavoriteSelected = contextMenu ? favoriteIds.includes(contextMenu.game.id) : false
 
   return (
-    <aside className="w-64 flex-shrink-0 bg-transparent flex flex-col h-full overflow-hidden border-r border-white/[0.02]">
+    <aside className="launcher-sidebar w-64 flex-shrink-0 bg-transparent flex flex-col h-full overflow-hidden border-r border-white/[0.02]">
 
       {/* ─── User Profile ─────────────────────────────────────────────── */}
       <div className="p-4 relative z-40" ref={dropdownRef}>
@@ -418,7 +317,7 @@ export function Sidebar() {
           }}
           className="profile-menu-trigger w-full flex items-center gap-3 p-1.5 -m-1.5 rounded-lg hover:bg-white/5 transition-colors text-left cursor-pointer select-none"
         >
-          <ProfileSummary settings={settings} playing={!!activeGame} expanded={false} updateAvailable={updateStatus === 'available' || updateStatus === 'downloaded'} />
+          <ProfileSummary settings={settings} playing={!!activeGame} expanded={false} />
         </button>
 
         <>
@@ -430,7 +329,7 @@ export function Sidebar() {
               className="profile-glass-menu fixed border border-white/[0.1] rounded-xl p-1.5 overflow-y-auto"
             >
               <button id="sidebar-profile-collapse" type="button" aria-expanded="true" aria-label={language === 'de' ? 'Profilmenü schließen' : 'Close profile menu'} onClick={event => { event.stopPropagation(); setIsProfileDropdownOpen(false) }} className="profile-menu-heading w-full flex items-center gap-3 p-1.5 rounded-lg text-left cursor-pointer">
-                <ProfileSummary settings={settings} playing={!!activeGame} expanded={true} updateAvailable={updateStatus === 'available' || updateStatus === 'downloaded'} />
+                <ProfileSummary settings={settings} playing={!!activeGame} expanded={true} />
               </button>
               <div className="h-px bg-white/[0.08] my-1.5 mx-2" />
               <div className="profile-menu-links">
@@ -461,11 +360,6 @@ export function Sidebar() {
                   <Bell size={15} className="text-white/60 group-hover:text-white transition-colors" />
                   <span>{t('notificationsTab')}</span>
                 </div>
-                {(updateStatus === 'available' || updateStatus === 'downloaded') && (
-                  <span className="text-[9px] font-bold px-1.5 py-0.5 bg-rose-500/15 text-rose-300 border border-rose-500/20 rounded-full">
-                    UPDATE
-                  </span>
-                )}
               </button>
               
               <button id="sidebar-open-friends"
@@ -522,13 +416,14 @@ export function Sidebar() {
 
 
       <QuickAccess/>
-      <nav className="px-2 pt-1 pb-3 space-y-0.5">
+      <nav className="sidebar-navigation grid gap-0.5 px-2 pt-1 pb-3">
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
           const isNavActive = !isGameModalOpen && activeView === id
           return (
             <button
               key={id}
               id={`nav-${id}`}
+              aria-current={isNavActive ? 'page' : undefined}
               onMouseDown={(e) => { if (e.button === 0) setActiveView(id) }}
               onClick={(e) => { if (e.detail === 0) setActiveView(id) }}
               className={`sidebar-item w-full ${isNavActive ? 'active' : ''}`}
@@ -544,17 +439,21 @@ export function Sidebar() {
                   {totalLibraryCount}
                 </span>
               )}
-              {id === 'downloads' && activeDownloadCount > 0 && (
-                <span className="ml-auto flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#0b0c10] border border-white/20 text-white shadow-sm">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  {hasExtracting
-                    ? (activeDownloadCount > 1 ? `${activeDownloadCount} • Extr.` : 'Extr.')
-                    : (activeDownloadCount > 1 ? `${activeDownloadCount} • ${avgDownloadProgress}%` : `${avgDownloadProgress}%`)}
+              {id === 'downloads' && (downloadProgress.percent !== null ? (
+                <span className="sidebar-download-progress">
+                  <span className="sidebar-download-progress__track" aria-hidden="true">
+                    <span style={{ transform: `scaleX(${downloadProgress.percent / 100})` }} />
+                  </span>
+                  <span className="sidebar-download-progress__value">{downloadProgress.percent}%</span>
                 </span>
-              )}
+              ) : downloadProgress.extracting && (
+                <span className="sidebar-download-progress">{t('extracting')}</span>
+              ))}
+              <span key={isNavActive ? 'selected-border' : 'border'} className="sidebar-border-trace" aria-hidden="true" />
             </button>
           )
         })}
+        <SidebarSelectionIndicator selectedId={selectedNav} />
       </nav>
 
       {/* ─── Scan Progress (Minimalist White Design) ─── */}
@@ -602,9 +501,9 @@ export function Sidebar() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-2 pb-1 space-y-0.5">
+        <div className="sidebar-installed-scroll min-w-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]">
           {sortedGames.length === 0 ? (
-            <div className="px-3 py-6 text-center">
+            <div className="px-5 py-6 text-center">
               <Gamepad2 size={24} className="text-hub-border mx-auto mb-2" />
               <p className="text-xs text-hub-muted">{t('noGamesFound')}</p>
               <button
@@ -615,38 +514,25 @@ export function Sidebar() {
               </button>
             </div>
           ) : (
-            sortedGames.slice(0, 50).map((game) => {
-              const isRoblox = game.name?.toLowerCase() === 'roblox' || game.id === 'roblox' || game.steamId === 999001
-              const steamId = game.steamId ?? (game.platform === 'steam' && game.appId ? Number(game.appId) : (isRoblox ? 999001 : (extractAppIdFromPlaceholder(game.name, game.appId) || (game.name ? getHardcodedSteamId(game.name) : undefined) || undefined)))
-              const displayName = (isPlaceholderAppName(game.name, game.appId || steamId) && steamId)
-                ? (getKnownSteamGameName(steamId) || game.name)
-                : game.name
-
-              const isPlaying = isGamePlaying(game)
-              const isMenuOpen = contextMenu?.game.id === game.id
-
-              const isSelected = Boolean(
-                isGameModalOpen && (
-                  (steamId && selectedGameId === steamId) ||
-                  (selectedGameName && (normalize(selectedGameName) === normalize(game.name) || normalize(selectedGameName) === normalize(displayName))) ||
-                  (selectedGameId && (selectedGameId === game.steamId || String(selectedGameId) === String(game.id)))
-                )
-              )
-
-              return (
+            <div className="sidebar-installed-games grid grid-cols-1 gap-0.5 px-2 pb-1">
+              {visibleGames.map((game, index) => (
                 <SidebarGameCard
                   key={game.id}
                   game={game}
-                  isPlaying={isPlaying}
-                  isSelected={isSelected}
-                  isMenuOpen={isMenuOpen}
+                  isPlaying={isSidebarGamePlaying(game, activeGame)}
+                  isSelected={index === selectedGameIndex}
+                  isMenuOpen={contextMenu?.game.id === game.id}
                   onContextMenu={handleContextMenu}
                   onOpenDetails={handleOpenDetails}
                   onThreeDotsClick={handleThreeDotsClick}
                   manageTitle={t('manage')}
                 />
-              )
-            })
+              ))}
+              <SidebarSelectionIndicator
+                selectedId={selectedGameIndex >= 0 ? `sidebar-game-${visibleGames[selectedGameIndex].id}` : undefined}
+                order={selectedGameIndex}
+              />
+            </div>
           )}
         </div>
       </div>
@@ -686,10 +572,10 @@ export function Sidebar() {
               >
                 {/* ─── Minimalist Clean Play / Stop Button ─── */}
                 <button
+                  disabled={!!stoppingGame}
                   onClick={() => {
                     if (isPlayingSelected) {
-                      window.electronAPI?.stopGame?.()
-                      stopPlaySession()
+                      void stopGame(activeGame)
                     } else {
                       launchGame(contextMenu.game.launchUrl || contextMenu.game.installPath, contextMenu.game.name)
                     }
@@ -707,7 +593,7 @@ export function Sidebar() {
                     <Play size={11} fill="currentColor" strokeWidth={0} />
                   )}
                   <span className="tracking-wide">
-                    {isPlayingSelected ? t('stopGame') : t('playGame')}
+                    {isPlayingSelected ? (stoppingGame === activeGame?.name ? t('uiCancelling') : t('stopGame')) : t('playGame')}
                   </span>
                 </button>
 

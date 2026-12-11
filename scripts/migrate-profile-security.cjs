@@ -3,7 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { createRequire } = require('node:module')
 
-const publicFields = new Set(['schemaVersion','uid','username','friendCode','avatarUrl','avatarFrame','steamAvatarFrameUrl','steamAvatarFrameStaticUrl','bannerUrl','bannerPosition','bio','profileAccentColor','socialDiscord','socialTwitch','socialYoutube','showHardwareSpecs','hardwareSpecs','status','currentGame','level','steamLevel','steamProfileUrl','steamGamesCount','steamBadgesCount','steamFavoriteBadge','steamRecentGames','steamBadges','steamGames','steamBackgroundUrl','steamBackgroundMovie','showSteamBackground','showPlaytime','showSteamStats','totalPlaytimeMins','totalPlaytimeHours','totalLibraryCount','totalInstalledCount','topPlayedGames','pinnedGames','lastSeen','friends','createdAt','updatedAt'])
+const publicFields = new Set(['schemaVersion','uid','username','friendCode','avatarUrl','avatarFrame','steamAvatarFrameUrl','steamAvatarFrameStaticUrl','bannerUrl','bannerPosition','bio','profileAccentColor','socialDiscord','socialTwitch','socialYoutube','showHardwareSpecs','hardwareSpecs','status','currentGame','level','steamLevel','steamProfileUrl','steamGamesCount','steamBadgesCount','steamFavoriteBadge','steamRecentGames','steamBadges','steamGames','steamBackgroundUrl','steamBackgroundMovie','showSteamBackground','showFriendCode','showPlaytime','showSteamStats','totalPlaytimeMins','totalPlaytimeHours','totalLibraryCount','totalInstalledCount','topPlayedGames','pinnedGames','lastSeen','friends','createdAt','updatedAt'])
 
 function planProfileMigration(data, uid) {
   const removed = Object.keys(data).filter(key => !publicFields.has(key))

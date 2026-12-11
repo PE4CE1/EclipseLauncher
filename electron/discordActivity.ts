@@ -7,7 +7,6 @@ export type DiscordActivity = Pick<Presence,
 > & {
   name?: string
   statusDisplayType?: 0 | 1 | 2
-  processId?: number
 }
 
 function timestamp(value: number | Date | undefined) {

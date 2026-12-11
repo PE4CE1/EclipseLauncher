@@ -19,8 +19,22 @@ if (process.env.ECLIPSE_SMOKE_ATMOSPHERE_GPU !== '1') app.commandLine.appendSwit
 if (process.env.ECLIPSE_SMOKE_SCROLL || process.env.ECLIPSE_SMOKE_SMOOTHNESS || process.env.ECLIPSE_SMOKE_DIAGNOSTICS === '1') app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.on('window-all-closed', () => {})
 const realFetch = global.fetch
+const wandMapsFixture = process.env.ECLIPSE_SMOKE_WAND_MAPS === '1'
+const voiceEffectsFixture = process.env.ECLIPSE_SMOKE_VOICE_EFFECTS === '1'
+const wandFrameFixture = /^https:\/\/wand\.com\/(?:en\/)?maps\/(?:resident-evil-4\/(?:village|castle)|phasmophobia\/tanglewood-drive)$/
+const wandDirectoryLanguages = []
+let wandRequests = 0
 global.fetch = (url, options) => {
   const address=String(url)
+  if (wandMapsFixture && address.startsWith('https://wand.com/maps')) {
+    wandRequests++
+    wandDirectoryLanguages.push(new Headers(options?.headers).get('accept-language'))
+  }
+  if (wandMapsFixture && address === 'https://wand.com/maps') return Promise.resolve(new Response('<a href="/maps/resident-evil-4"><h4>Resident Evil 4</h4></a>'))
+  if (wandMapsFixture && address === 'https://wand.com/maps/resident-evil-4') return Promise.resolve(new Response(
+    '<a href="/maps/resident-evil-4/village">Village →</a><a href="/de/maps/resident-evil-4/castle">Castle →</a><a href="https://example.invalid/maps/resident-evil-4/fake">Fake</a>'))
+  if (wandMapsFixture && address === 'https://wand.com/maps/phasmophobia') return Promise.resolve(new Response(
+    '<a href="/maps/phasmophobia/tanglewood-drive">Tanglewood Drive →</a>'))
   if(process.env.ECLIPSE_SMOKE_GLASS==='1') {
     if(address.includes('IStoreBrowseService/GetItems')) {
       const ids=JSON.parse(new URL(address).searchParams.get('input_json')).ids
@@ -39,15 +53,19 @@ global.fetch = (url, options) => {
 let server
 const errors = []
 const report = { electron: process.versions.electron, native: [], pages: [], errors }
-const libraryFixture = process.env.ECLIPSE_SMOKE_LIBRARY === '1'
+const sidebarArtFixture = process.env.ECLIPSE_SMOKE_SIDEBAR_ART === '1'
+const libraryFixture = sidebarArtFixture || process.env.ECLIPSE_SMOKE_LIBRARY === '1'
 const stressStartup = process.env.ECLIPSE_SMOKE_STRESS === '1'
 const navigationFixture = process.env.ECLIPSE_SMOKE_NAVIGATION === '1'
 const pageMotionFixture = process.env.ECLIPSE_SMOKE_PAGES === '1'
+const settingsEntryFixture = process.env.ECLIPSE_SMOKE_SETTINGS_ENTRY === '1'
+let settingsChunkRequests = 0
 const glassFixture = process.env.ECLIPSE_SMOKE_GLASS === '1'
 const diagnosticsFixture = process.env.ECLIPSE_SMOKE_DIAGNOSTICS === '1'
 const fixtureIds = Array.from({ length: stressStartup ? 590 : 9 }, (_, index) => 980001 + index)
 let coverRequests = 0
 let coversSent = 0
+let sidebarImagesSent = 0
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 async function waitFor(contents, expression, timeout = 15000) {
@@ -72,6 +90,9 @@ app.whenReady().then(async () => {
     const security = load('electron/ipcSecurity.ts')
     load('electron/networkService.ts').initNetworkIPC()
     let settings = { language: 'de', username: 'Smoke Test', clipsEnabled: false, autoCheckUpdates: false, welcomeCompleted: true }
+    const voiceMic = 'wasapi:{0.0.1.00000000}.{12345678-1234-1234-1234-123456789abc}'
+    let voiceStatus = { effect: 'original', inputs: [{ deviceId: voiceMic, label: 'Mikrofon (fifine SC3)', default: true, equalizerReady: true }] }
+    let clownfishStatus = { availability: 'not-running' }
     const startupView = process.env.ECLIPSE_SMOKE_STARTUP_VIEW
     if (startupView === 'clips' || startupView === 'library') settings = { ...settings, launchInClips: startupView === 'clips', launchInLibrary: startupView === 'library' }
     let fpsAccessReady = false
@@ -84,8 +105,21 @@ app.whenReady().then(async () => {
       'window:get-state': event => { const owner = BrowserWindow.fromWebContents(event.sender); return { visible: owner?.isVisible() ?? false, minimized: owner?.isMinimized() ?? false, focused: owner?.isFocused() ?? false } },
       'system:get-auto-launch': () => ({ supported: false, registered: false, enabled: false, blocked: false, minimized: false }),
       'settings:get': () => settings,
+      'voice-effects:get': () => voiceStatus,
+      'voice-effects:clownfish-status': () => clownfishStatus,
+      'voice-effects:clownfish-set': (_event, selection) => {
+        if (selection.id !== 0) voiceStatus = { ...voiceStatus, effect: 'original', deviceId: undefined }
+        clownfishStatus = { availability: 'running', lastSelection: selection }
+        return clownfishStatus
+      },
+      'voice-effects:set': (_event, deviceId, effect) => {
+        assert.equal(deviceId, voiceMic)
+        voiceStatus = { ...voiceStatus, effect, deviceId: effect === 'original' ? undefined : deviceId, updateAvailable: false }
+        return voiceStatus
+      },
       'app:switch-mode': (_event, mode) => { report.modeSwitches ||= []; report.modeSwitches.push(mode); return { success: true } },
       'open-friends-window': () => { report.friendWindowOpens = (report.friendWindowOpens || 0) + 1; return { success: true } },
+      'chat:pending': () => null,
       'overlay:show-clip-toast': () => { report.clipToastTests = (report.clipToastTests || 0) + 1; return { success: true } },
       'clips:capture-active': () => ({ success: true }),
       'games:register-installed': () => ({ registered: 0 }),
@@ -96,7 +130,9 @@ app.whenReady().then(async () => {
       'games:scan': () => ({ success: true, games: libraryFixture ? [...fixtureIds.map((id, index) => ({
         id: `steam_${id}`, steamId: id, appId: String(id), name: navigationFixture && index === 0 ? 'Rocket League' : `Startup Game ${index + 1}`,
         platform: 'steam', installPath: '', launchUrl: `steam://rungameid/${id}`, installed: true,
-      })), ...(glassFixture ? [{id:'steam_4704030',steamId:4704030,name:'Invokyr Demo',platform:'steam',installed:true}, {id:'steam_5124200',steamId:5124200,name:'Screen Stocks Demo',platform:'steam',installed:true}] : [])] : [] }),
+      })), ...(glassFixture ? [{id:'steam_4704030',steamId:4704030,name:'Invokyr Demo',platform:'steam',installed:true}, {id:'steam_5124200',steamId:5124200,name:'Screen Stocks Demo',platform:'steam',installed:true}] : [])] : wandMapsFixture
+        ? [{ id: 'steam_739630', steamId: 739630, name: 'Phasmophobia', platform: 'steam', launchUrl: 'steam://rungameid/739630', installed: true }]
+        : [] }),
       'games:current': () => null,
       'rl:get-state': () => null,
       'playtime:get': () => ({}),
@@ -141,6 +177,7 @@ app.whenReady().then(async () => {
     }
     channels.delete('network:request')
     channels.delete('artwork:prefetch')
+    channels.delete('crosshair:image')
     if (diagnosticsFixture) channels.delete('capture:prepare')
     for (const channel of channels) {
       security.ipcMain.handle(channel, empty[channel] || (() => ({ success: true })))
@@ -148,15 +185,23 @@ app.whenReady().then(async () => {
     security.ipcMain.on('account:get-identity-sync', event => { event.returnValue = null })
     // Test pages cannot sign in, sync profiles, download assets or mutate any live account.
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+      if (wandMapsFixture && wandFrameFixture.test(details.url)) { callback({}); return }
+      if (settingsEntryFixture && /\/SettingsView-[^/]+\.js$/.test(details.url)) {
+        settingsChunkRequests++
+        setTimeout(() => callback({}), 180)
+        return
+      }
       const diagnosticImage = diagnosticsFixture && /\/steam\/apps\/(990001|990002)\/library_600x900\.jpg$/.exec(details.url)
       if (diagnosticImage) { callback({}); return }
       const demoPoster=glassFixture && /\/steam\/apps\/(3883570|4356780)\/fixture\/library_capsule.jpg$/.exec(details.url)
       if(demoPoster){callback({});return}
-      if (pageMotionFixture && /\/games_db\.json$/.test(details.url)) {
+      if ((pageMotionFixture || wandMapsFixture) && /\/games_db\.json$/.test(details.url)) {
         callback({ redirectURL: `http://127.0.0.1:${server.address().port}/catalogue-db` })
         return
       }
       const poster = /\/apps\/(\d+)\/library_600x900\.jpg$/.exec(details.url)
+      const sidebarIcon = sidebarArtFixture && /\/apps\/(\d+)\/header\.jpg$/.exec(details.url)
+      if (sidebarIcon && fixtureIds.includes(Number(sidebarIcon[1]))) { callback({}); return }
       if (libraryFixture && poster && fixtureIds.includes(Number(poster[1]))) {
         callback({})
         return
@@ -188,6 +233,19 @@ app.whenReady().then(async () => {
         }, 900)
         return
       }
+      if (wandMapsFixture && request.url === '/catalogue-db') {
+        response.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' })
+        response.end(JSON.stringify([{ id: 2050650, name: 'Resident Evil 4' }, { id: 254700, name: 'Resident Evil 4 (2005)' }]))
+        return
+      }
+      if (sidebarArtFixture && request.url.startsWith('/sidebar/')) {
+        setTimeout(() => {
+          response.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=3600' })
+          sidebarImagesSent++
+          response.end('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#ab520d"/></svg>')
+        }, 800)
+        return
+      }
       if (libraryFixture && request.url.startsWith('/cover/')) {
         coverRequests++
         setTimeout(() => {
@@ -204,10 +262,26 @@ app.whenReady().then(async () => {
     // Serve fixture responses without HTTP redirects: production prefetch
     // deliberately rejects redirects to keep requests on public Steam hosts.
     session.defaultSession.protocol.handle('https', request => {
+      if (wandMapsFixture && request.url === 'https://wand.com/maps/resident-evil-4/village') {
+        return Response.redirect('https://wand.com/en/maps/resident-evil-4/village', 302)
+      }
+      if (wandMapsFixture && wandFrameFixture.test(request.url)) {
+        return new Response(`<!doctype html><html lang="en"><title>Map fixture</title><main>Interactive map</main>
+          <script>setTimeout(() => {
+            const banner = document.createElement('div')
+            banner.id = 'onetrust-banner-sdk'
+            banner.innerHTML = '<button id="onetrust-accept-btn-handler">I Accept</button><button id="onetrust-reject-all-handler">Reject All</button>'
+            banner.firstChild.onclick = () => { document.body.dataset.consent = 'accepted' }
+            banner.lastChild.onclick = () => { document.body.dataset.consent = 'rejected'; banner.remove() }
+            document.body.append(banner)
+          }, 300)</script></html>`, { headers: { 'Content-Type': 'text/html' } })
+      }
       const poster = /\/apps\/(\d+)\/library_600x900\.jpg$/.exec(request.url)
       const demo = /\/steam\/apps\/(3883570|4356780)\/fixture\/library_capsule.jpg$/.exec(request.url)
       const diagnostic = /\/steam\/apps\/(990001|990002)\/library_600x900\.jpg$/.exec(request.url)
-      const route = diagnosticsFixture && diagnostic ? `/diagnostic-image/${diagnostic[1]}`
+      const sidebarIcon = sidebarArtFixture && /\/apps\/(\d+)\/header\.jpg$/.exec(request.url)
+      const route = sidebarIcon && fixtureIds.includes(Number(sidebarIcon[1])) ? '/sidebar/' + sidebarIcon[1]
+        : diagnosticsFixture && diagnostic ? `/diagnostic-image/${diagnostic[1]}`
         : glassFixture && demo ? `/demo-cover/${demo[1]}`
         : libraryFixture && poster && fixtureIds.includes(Number(poster[1])) ? `/cover/${poster[1]}` : null
       return route ? require('electron').net.fetch(`http://127.0.0.1:${server.address().port}${route}`) : new Response('Not found', { status: 404 })
@@ -256,6 +330,7 @@ app.whenReady().then(async () => {
       } })
       const firstPaint = new Promise(resolve => window.once('ready-to-show', resolve))
       security.secureAppWindow(window)
+      if (wandMapsFixture && page === 'index.html' && !hash) load('electron/wandMapEmbed.ts').installWandMapEmbed(window.webContents)
       window.webContents.on('console-message', event => {
         if (event.level === 'error' && !/ERR_BLOCKED_BY_CLIENT|Firebase|auth\/network-request-failed|Firestore|social|HLS|network-request-failed|fetchSteamProfile/.test(event.message)) errors.push({ page, hash, message: event.message })
       })
@@ -352,6 +427,206 @@ app.whenReady().then(async () => {
           fs.writeFileSync(path.join(root, '.cache/launch-preview/preparing-library.png'), (await window.webContents.capturePage()).toPNG())
         }
         await waitFor(window.webContents, `!document.querySelector('.splash-screen-overlay') && !!document.querySelector('#nav-home')`)
+        if (voiceEffectsFixture) {
+          const contents = window.webContents
+          const changelogKey = `eclipse_changelog_seen_${require(path.join(root, 'package.json')).version}`
+          await contents.executeJavaScript(`localStorage.setItem(${JSON.stringify(changelogKey)}, 'true');document.querySelector('[data-release-dialog] .release-icon-button')?.click()`)
+          await waitFor(contents, `!document.querySelector('[data-release-dialog]')`)
+          await contents.executeJavaScript(`document.getElementById('nav-settings').click()`)
+          await waitFor(contents, `!!document.getElementById('settings-tab-integrations')`)
+          await contents.executeJavaScript(`document.getElementById('settings-tab-integrations').click()`)
+          await waitFor(contents, `!!document.querySelector('[data-voice-effects] button[data-voice-effect="walkie-talkie"]:enabled')`)
+          assert.equal(await contents.executeJavaScript(`document.querySelector('[data-voice-effects]').textContent.includes('fifine SC3')`), true)
+          assert.equal(voiceStatus.effect, 'original')
+          for (const effect of ['walkie-talkie', 'baby', 'female', 'male', 'original']) {
+            await contents.executeJavaScript(`document.querySelector('[data-voice-effect="${effect}"]').click()`)
+            await waitFor(contents, `document.querySelector('[data-voice-effect="${effect}"]')?.getAttribute('aria-pressed') === 'true'`)
+            assert.equal(voiceStatus.effect, effect)
+          }
+          voiceStatus = { ...voiceStatus, effect: 'baby', deviceId: voiceMic, updateAvailable: true }
+          await contents.executeJavaScript(`document.querySelector('[data-voice-effects] button[aria-label="Mikrofone aktualisieren"]').click()`)
+          await waitFor(contents, `[...document.querySelectorAll('[data-voice-effects] button')].some(button => button.textContent === 'Effekt aktualisieren')`)
+          await contents.executeJavaScript(`[...document.querySelectorAll('[data-voice-effects] button')].find(button => button.textContent === 'Effekt aktualisieren').click()`)
+          await waitFor(contents, `![...document.querySelectorAll('[data-voice-effects] button')].some(button => button.textContent === 'Effekt aktualisieren')`)
+          assert.equal(voiceStatus.effect, 'baby')
+          assert.equal(voiceStatus.updateAvailable, false)
+          await contents.executeJavaScript(`document.querySelector('[data-voice-source="clownfish"]').click()`)
+          await waitFor(contents, `document.querySelectorAll('[data-clownfish-effect]:disabled').length === 15`)
+          clownfishStatus = { availability: 'running' }
+          await contents.executeJavaScript(`document.querySelector('[aria-label="Clownfish-Status aktualisieren"]').click()`)
+          await waitFor(contents, `document.querySelectorAll('[data-clownfish-effect]:enabled').length === 15`)
+          await contents.executeJavaScript(`document.querySelector('[data-clownfish-effect="8"]').click()`)
+          await waitFor(contents, `document.querySelector('[data-clownfish-effect="8"]')?.getAttribute('aria-pressed') === 'true'`)
+          assert.deepEqual(clownfishStatus.lastSelection, { id: 8 })
+          assert.equal(voiceStatus.effect, 'original')
+          await contents.executeJavaScript(`document.querySelector('[data-clownfish-effect="13"]').click()`)
+          await waitFor(contents, `!!document.querySelector('[data-clownfish-presets] input[type="range"]')`)
+          await contents.executeJavaScript(`(() => {
+            const input = document.querySelector('[data-clownfish-presets] input[type="range"]')
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '-4.25')
+            input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }))
+          })()`)
+          await contents.executeJavaScript(`document.querySelector('[data-clownfish-apply]').click()`)
+          await waitFor(contents, `document.querySelector('[data-clownfish-effect="13"]')?.getAttribute('aria-pressed') === 'true'`)
+          assert.deepEqual(clownfishStatus.lastSelection, { id: 13, pitch: -4.25 })
+          await contents.executeJavaScript(`document.querySelector('[data-clownfish-effect="0"]').click()`)
+          await waitFor(contents, `document.querySelector('[data-clownfish-effect="0"]')?.getAttribute('aria-pressed') === 'true'`)
+          assert.deepEqual(clownfishStatus.lastSelection, { id: 0 })
+          report.voiceEffects = { defaultMicrophone: true, presets: true, originalRestored: true, keptPresetOnUpdate: true, clownfishPresets: 14, clownfishCustomPitch: true }
+          assert.deepEqual(errors, [])
+          window.destroy(); bundleRequire('node-datachannel').cleanup(); await wait(50)
+          server.closeAllConnections(); server.close()
+          console.log(JSON.stringify(report, null, 2)); app.exit(0); return
+        }
+        if (wandMapsFixture) {
+          const contents = window.webContents
+          const click = selector => contents.executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).click()`)
+          const changelogKey = `eclipse_changelog_seen_${require(path.join(root, 'package.json')).version}`
+          await contents.executeJavaScript(`localStorage.setItem(${JSON.stringify(changelogKey)}, 'true');document.querySelector('[data-release-dialog] .release-icon-button')?.click()`)
+          await waitFor(contents, `!document.querySelector('[data-release-dialog]')`)
+          const wandSwitch = 'input[aria-labelledby="wand-maps-setting"]'
+          const openAddons = async () => {
+            await click('#nav-settings')
+            await waitFor(contents, `!!document.getElementById('settings-tab-addons')`)
+            await click('#settings-tab-addons')
+            await waitFor(contents, `!!document.querySelector(${JSON.stringify(wandSwitch)})`)
+          }
+          await openAddons()
+          assert.equal(wandRequests, 0, 'Wand must stay idle until the user opens the map or directory')
+          await waitFor(contents, `!!document.querySelector('[data-wand-catalog]')`)
+          await contents.executeJavaScript(`document.querySelector('[data-wand-catalog]').click()`)
+          await waitFor(contents, `!!document.querySelector('.wand-map-dialog[open] .wand-map-games button')`)
+          await contents.executeJavaScript(`[...document.querySelectorAll('.wand-map-games button')].find(button => button.textContent.trim() === 'Resident Evil 4').click()`)
+          await waitFor(contents, `document.querySelector('.wand-map-view iframe')?.src.endsWith('/village')`)
+          const villageUrl = 'https://wand.com/en/maps/resident-evil-4/village'
+          const navigationDeadline = Date.now() + 5000
+          let mapFrame
+          while (!(mapFrame = contents.mainFrame.frames.find(frame => frame.url === villageUrl)) && Date.now() < navigationDeadline) await wait(40)
+          assert.ok(mapFrame, 'The Wand embed must follow its language redirect')
+          assert.deepEqual(wandDirectoryLanguages, ['en-US,en;q=0.9', 'en-US,en;q=0.9'])
+          let consent
+          const consentDeadline = Date.now() + 5000
+          while (!(consent = await mapFrame.executeJavaScript('document.body?.dataset.consent')) && Date.now() < consentDeadline) await wait(40)
+          assert.equal(consent, 'rejected', 'The delayed OneTrust banner must reject optional cookies')
+          assert.equal(await mapFrame.executeJavaScript("!!document.getElementById('onetrust-banner-sdk')"), false)
+          assert.equal(await contents.executeJavaScript(`document.querySelector('.wand-map-view iframe').getAttribute('sandbox')`), 'allow-scripts allow-same-origin')
+          await contents.executeJavaScript(`[...document.querySelectorAll('.wand-map-locations button')].find(button => button.textContent.trim() === 'Castle').click()`)
+          await waitFor(contents, `document.querySelector('.wand-map-view iframe')?.src.endsWith('/castle')`)
+          await contents.executeJavaScript(`document.querySelector('.wand-map-close').click()`)
+          await waitFor(contents, `!document.querySelector('.wand-map-dialog')`)
+          const requestsAfterBrowsing = wandRequests
+
+          await click(wandSwitch)
+          await waitFor(contents, `!document.querySelector('[data-wand-catalog]')`)
+          assert.equal((await contents.executeJavaScript('window.electronAPI.getSettings()')).wandMapsEnabled, false)
+          await contents.executeJavaScript(`localStorage.removeItem('gamehub-store')`)
+          await window.loadFile(path.join(bundle, 'dist/index.html'))
+          await waitFor(contents, `!document.querySelector('.splash-screen-overlay') && !!document.querySelector('#nav-home')`)
+          await openAddons()
+          assert.equal(await contents.executeJavaScript(`document.querySelector(${JSON.stringify(wandSwitch)}).checked`), false)
+
+          const libraryGame = '#library-grid-item-steam_739630, #library-item-steam_739630'
+          const mapTrigger = '[data-wand-map-trigger]'
+          const mapPreview = '[data-wand-map-preview]'
+          await click('#nav-library')
+          await waitFor(contents, `!!document.querySelector(${JSON.stringify(libraryGame)})`)
+          await click(libraryGame)
+          await waitFor(contents, `!!document.getElementById('topbar-game-back') && !!document.querySelector('.game-detail-scroll')`)
+          assert.equal(await contents.executeJavaScript(`!!document.querySelector('${mapTrigger}')`), false)
+          assert.equal(wandRequests, requestsAfterBrowsing, 'Visiting a supported game with the add-on off must make no Wand requests')
+          await click('#topbar-game-back')
+          await openAddons()
+          await click(wandSwitch)
+          await waitFor(contents, `!!document.querySelector('[data-wand-catalog]')`)
+
+          await click('#nav-library')
+          await waitFor(contents, `!!document.querySelector(${JSON.stringify(libraryGame)})`)
+          await click(libraryGame)
+          await waitFor(contents, `!!document.querySelector('${mapTrigger}')`)
+          await click(mapTrigger)
+          await waitFor(contents, `document.querySelector('.game-detail-modal-overlay ${mapPreview} iframe')?.src.endsWith('/tanglewood-drive')`)
+          assert.equal(await contents.executeJavaScript(`document.querySelector('${mapPreview} iframe').getBoundingClientRect().height > 400`), true)
+          await contents.executeJavaScript(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`)
+          await waitFor(contents, `!document.querySelector('${mapPreview}') && !!document.querySelector('${mapTrigger}')`)
+          assert.equal(await contents.executeJavaScript(`document.activeElement.matches('${mapTrigger}')`), true, 'Closing the map restores focus to the map button')
+          await click('#topbar-game-back')
+
+          await click('#nav-catalogue')
+          await waitFor(contents, `!!document.querySelector('#cat-db-2050650')`)
+          await click('#cat-db-254700')
+          await waitFor(contents, `!!document.querySelector('.game-detail-scroll')`)
+          assert.equal(await contents.executeJavaScript(`!!document.querySelector('${mapTrigger}')`), false, 'The original Resident Evil 4 must not use the remake map')
+          await click('#topbar-game-back')
+          await click('#cat-db-2050650')
+          await waitFor(contents, `!!document.querySelector('${mapTrigger}')`)
+          await click(mapTrigger)
+          await waitFor(contents, `document.querySelector('${mapPreview} iframe')?.src.endsWith('/village')`)
+          await click(`${mapPreview} .wand-map-back`)
+          await click('#topbar-game-back')
+
+          contents.debugger.attach('1.3')
+          await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+          await click('#titlebar-big-picture')
+          await waitFor(contents, `!!document.querySelector('[data-big-picture][data-ready]')`)
+          await click('[data-bp-tab="library"]')
+          await waitFor(contents, `!!document.querySelector('[data-bp-library] .bp-game-card')`)
+          await click('[data-bp-library] .bp-game-card')
+          await waitFor(contents, `!!document.querySelector('[data-bp-preview] ${mapTrigger}')`)
+          await click('[data-bp-preview] ' + mapTrigger)
+          await waitFor(contents, `document.querySelector('[data-bp-preview] ${mapPreview} iframe')?.src.endsWith('/tanglewood-drive')`)
+          const escapeHandled = await contents.executeJavaScript(`(() => {
+            const back = document.querySelector('${mapPreview} .wand-map-back')
+            back.focus()
+            return !back.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+          })()`)
+          assert.equal(escapeHandled, true, 'Big Picture handles Escape from the map controls')
+          await waitFor(contents, `!document.querySelector('${mapPreview}') && !!document.querySelector('[data-bp-preview]')`)
+          report.wandMaps = { directory: true, english: true, cookiesRejected: true, embeddedRegionSwitch: true, savedToggle: true, library: true, catalogue: true, bigPicture: true }
+          assert.deepEqual(errors, [])
+          window.destroy(); bundleRequire('node-datachannel').cleanup(); await wait(50)
+          server.closeAllConnections(); server.close()
+          console.log(JSON.stringify(report, null, 2)); app.exit(0); return
+        }
+        if (settingsEntryFixture) {
+          const contents = window.webContents
+          const beforeClick = settingsChunkRequests
+          const visibleOnFirstFrame = await contents.executeJavaScript(`new Promise(resolve => {
+            document.getElementById('nav-settings').click()
+            requestAnimationFrame(() => resolve(!!document.querySelector('[data-view-scene="settings"] #settings-download-path')))
+          })`)
+          report.settingsEntry = { visibleOnFirstFrame, requestedSettingsChunk: settingsChunkRequests > beforeClick }
+          assert.deepEqual(report.settingsEntry, { visibleOnFirstFrame: true, requestedSettingsChunk: false })
+          await contents.executeJavaScript(`document.getElementById('settings-tab-gameplay').click()`)
+          await waitFor(contents, `!!document.querySelector('.airplay-settings-card')`)
+          await contents.executeJavaScript(`document.getElementById('settings-tab-downloads').click()`)
+          await waitFor(contents, `!!document.querySelector('.settings-sources')`)
+          await contents.executeJavaScript(`document.querySelector('.settings-source-list button:last-child').click()`)
+          const sourceInput = `document.querySelector('.settings-source-list textarea')`
+          await waitFor(contents, `!!${sourceInput}`)
+          const draft = 'https://example.invalid/catalog.json'
+          await contents.executeJavaScript(`(() => {
+            const input = ${sourceInput}
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ${JSON.stringify(draft)})
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+          })()`)
+          await contents.executeJavaScript(`document.getElementById('settings-tab-general').click()`)
+          await waitFor(contents, `!!document.getElementById('settings-download-path')`)
+          await contents.executeJavaScript(`document.getElementById('settings-tab-downloads').click()`)
+          await waitFor(contents, `${sourceInput}?.value === ${JSON.stringify(draft)}`)
+          report.settingsEntry.deferredTabsVerified = true
+          assert.deepEqual(errors, [])
+          window.destroy(); bundleRequire('node-datachannel').cleanup(); await wait(50)
+          server.closeAllConnections(); server.close()
+          console.log(JSON.stringify(report, null, 2)); app.exit(0); return
+        }
+        if (sidebarArtFixture) {
+          assert.equal(sidebarImagesSent, fixtureIds.length, 'All displayed Installed icons must finish before the intro ends')
+          await waitFor(window.webContents, 'document.querySelector("[id^=sidebar-game-] img")?.naturalWidth > 0')
+          report.sidebarImagesReadyAtStartup = sidebarImagesSent
+          window.destroy(); bundleRequire('node-datachannel').cleanup(); await wait(50)
+          server.closeAllConnections(); server.close()
+          console.log(JSON.stringify(report, null, 2)); app.exit(0); return
+        }
         if (startupView === 'clips' || startupView === 'library') {
           await waitFor(window.webContents, `!!document.querySelector('[data-view-scene="${startupView}"]')`)
           await window.webContents.executeJavaScript('document.getElementById("nav-home").click()')

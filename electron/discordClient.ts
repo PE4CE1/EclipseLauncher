@@ -4,16 +4,14 @@ import { discordActivityPayload } from './discordActivity'
 
 export function createDiscordClient(): DiscordClient {
   const client = new DiscordIpcClient()
-  let activityPid: number | undefined
   const rejectedArtwork = new Set<string>()
   return {
     on: (event, listener) => client.on(event, listener),
     removeAllListeners: () => client.removeAllListeners(),
     login: options => client.login(options),
     setActivity: async activity => {
-      const pid = Number.isSafeInteger(activity.processId) && activity.processId! > 0 ? activity.processId! : process.pid
-      if (activityPid !== undefined && pid !== activityPid) await client.request('SET_ACTIVITY', { pid: activityPid })
-      activityPid = pid
+      // Eclipse owns this RPC session. Update its activity in place on every game switch.
+      const pid = process.pid
       const payload = discordActivityPayload(activity)
       const artworkKey = JSON.stringify([payload.assets, payload.buttons])
       const minimal = () => { const { assets: _assets, buttons: _buttons, ...base } = payload; return base }
@@ -28,7 +26,7 @@ export function createDiscordClient(): DiscordClient {
         if (rejectedArtwork.size > 32) rejectedArtwork.delete(rejectedArtwork.values().next().value!)
       }
     },
-    clearActivity: () => client.request('SET_ACTIVITY', { pid: activityPid ?? process.pid }),
+    clearActivity: () => client.request('SET_ACTIVITY', { pid: process.pid }),
     destroy: () => client.destroy(),
   }
 }

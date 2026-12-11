@@ -1,10 +1,18 @@
-import { app, BrowserWindow, dialog, shell, Tray, Menu, nativeImage, Notification, protocol, session, globalShortcut } from 'electron'
-import { PerformanceOverlayHotkey } from './performanceHotkey'
+import { app, BrowserWindow, dialog, shell, Tray, Menu, nativeImage, Notification, protocol, session, globalShortcut, powerMonitor } from 'electron'
+import { GlobalActionHotkey, PerformanceOverlayHotkey } from './performanceHotkey'
+import { createScreenshotLibrary } from './screenshots'
+import { isBigPictureFullscreen, setBigPictureFullscreen } from './bigPictureWindow'
+import { DEFAULT_SCREENSHOT_HOTKEY } from '../src/types/screenshot'
+import { normalizeFriendsPresentation } from '../src/types/appearance'
 import { buildOverlayData } from './overlayState'
 import { CROSSHAIR_GAMES, isCrosshairGameId } from '../src/services/gameCrosshairs'
+import { normalizeGameProfiles, resolveGameClipSettings, resolveGameProfile } from '../src/services/gameProfiles'
 import { ipcMain, secureAppWindow } from './ipcSecurity'
+import { installWandMapEmbed } from './wandMapEmbed'
+import { detectSteamProfile } from './localSteamProfile'
 import { isAllowedExternalUrl, isHttpUrl } from './securityPolicy'
 import { initNetworkIPC, requestText } from './networkService'
+import { initVoiceEffectsIPC } from './voiceEffectsIPC'
 import { initClipboardIPC } from './clipboardService'
 import { initGameFpsIPC } from './fpsAccessIPC'
 import { shutdownGameFpsAccess } from './gameFpsService'
@@ -15,17 +23,30 @@ import { bindMainWindowLifecycle, mainWindowState } from './mainWindowLifecycle'
 import { withoutRetiredSettings } from '../src/services/retiredSettings'
 import { withKeyforsteamDefaults } from '../src/services/keyforsteamDefaults'
 import { releaseInheritedMemoryLimits } from './legacyMemoryJob'
-import { openExternalApplication, openExternalPath, relaunchOutsideMemoryJob, bindExternalLaunchShutdown, type LaunchedProcess } from './externalLaunch'
+import { openExternalApplication, openExternalPath, relaunchOutsideMemoryJob, bindExternalLaunchShutdown } from './externalLaunch'
 import { launchExecutable, launchRiotGame } from './gameLaunchService'
+import { launchMinecraftGame } from './minecraft'
+import { stopWindowsGame } from './gameStopService'
+import { normalizeGameName } from '../src/services/gameDeduplication'
+import { discoverEpicGames } from './nonSteamDiscovery'
+import { getNonSteamGame } from '../src/services/nonSteamGames'
+import type { GameStopRequest } from '../src/types/game'
 import { ASSET_SCHEME, initAssetProtocol } from './assetProtocol'
+import { COVER_CACHE_PROTOCOL, initCoverCacheProtocol } from './coverCacheProtocol'
 import { attachRendererLogging } from './rendererLogging'
 import { showDesktopNotification } from './nativeNotifications'
 import { initRendererPermissions } from './rendererPermissions'
 import { disableChromiumWindowAnimations } from './overlayWindowEffects'
 import { serveLocalMedia } from './localMediaProtocol'
-import { friendsWindowOptions, createAddFriendReveal } from './friendsWindowPolicy'
+import { friendsWindowOptions, createAddFriendReveal, createFriendsWindowReveal } from './friendsWindowPolicy'
 import { registerSocialStateRelay } from './socialStateRelay'
 import { registerChatWindowIPC } from './chatWindowIPC'
+import { registerChatEncryptionIPC } from './chatEncryptionIPC'
+import { initDesktopPet } from './desktopPet'
+import { closePetBrowserWindow } from './petBrowser'
+import { closePetGameWindow } from './petGameWindow'
+
+let desktopPet: ReturnType<typeof initDesktopPet> | undefined
 
 if (require('electron-squirrel-startup')) {
   app.quit()
@@ -40,27 +61,28 @@ process.on('unhandledRejection', (reason) => {
   console.error('[Main] Unhandled Rejection:', reason)
 })
 
-import { execFile } from 'child_process'
-
 import path from 'path'
 import fs from 'fs'
 import { scanGames } from './scanner'
 import { normalizeAppMode } from '../src/services/appMode'
-import { setProcessMonitorMode } from './processMonitor'
+import { getDetectedGameWindows, onActiveGameChange, onGameRunningChange, setProcessMonitorMode } from './processMonitor'
 import { beginModeSwitch, cancelModeSwitch } from './operationBarrier'
 let stopTorrentDownloads = () => {}, stopHttpDownloads = () => {}
 let hasDownloadWork = () => false
 import { initUpdater } from './updaterService'
 import { initDiscordRPC, stopDiscordRPC } from './discordRPC'
-import { startProcessMonitor, stopProcessMonitor, registerGameExe, registerInstalledGameRecords, getCurrentDetectedGame, getCurrentDetectedGamePid, getLastActiveRobloxExperience, syncDiscordPresence, setLauncherDownloadActivity, resetCurrentDetectedGame, invalidateSettingsCache, syncOverlaySettingsLive, isAnyGameRunning, updateSettingsInMemory } from './processMonitor'
+import { startProcessMonitor, stopProcessMonitor, registerGameExe, registerInstalledGameRecords, getCurrentDetectedGame, getLastActiveRobloxExperience, syncDiscordPresence, setLauncherDownloadActivity, invalidateSettingsCache, syncOverlaySettingsLive, isAnyGameRunning, updateSettingsInMemory, gameExecutablesForStop, pauseGameDetectionForStop, confirmDetectedGameStopped } from './processMonitor'
 import { loadPlaytimeDb, savePlaytimeDb, addPlaytimeRecord, getDeduplicatedRecentGames, RecentGameItem } from './playtimeService'
 import { initOverlayManager, openOverlayEditMode, exitEditMode, getOverlayWindow } from './overlayManager'
 import { initStreamManager } from './streamManager'
+import { initAirPlayPlayer } from './airPlayPlayer'
 import { setRLPlaylist, stopRLService, resetRLSession, extractPlayerFromLog, getRLState } from './rlService'
 import { fetchSteamAvatar } from './steamService'
 import { startInputService, stopInputService, setInputKeybinds } from './inputService'
 import { detectHardwareSpecs } from './hardwareService'
-import { initClipsIPC, loadClipSettings } from './clipService'
+import { getClipsDirectory, initClipsIPC, loadClipSettings, wrappedClipTimestamps } from './clipService'
+import { initWrappedTracking } from './wrappedService'
+import { initWrappedCardIPC } from './wrappedCardExport'
 import { initVoiceIPC, stopVoiceListener } from './voiceService'
 import { flushSystemRam } from './boostService'
 import { initAutoClipService, refreshAutoClipSettings } from './autoClipService'
@@ -70,6 +92,7 @@ import { initMediaIPC, registerMediaGlobalHotkeys, unregisterAllMediaHotkeys } f
 import { initStorageIPC } from './storageService'
 import { initSpicetifyIPC } from './spicetifyService'
 import { initVencordIPC } from './vencordService'
+import { initEquicordIPC } from './equicordService'
 import { initMillenniumIPC } from './millenniumService'
 import { initOpenAsarIPC } from './openasarService'
 import { initRobloxIPC } from './robloxService'
@@ -78,10 +101,14 @@ import { initAccountPersistenceIPC, savePersistentIdentity } from './accountPers
 import { startFreeGamesRadar, stopFreeGamesRadar, checkFreeGames, getCachedFreeGames, configureFreeGameNotifications, FreeGameItem } from './freeGamesService'
 import { initControllerBatteryService } from './controllerBatteryService'
 import { initGamepadIPC, stopGamepadService } from './gamepadService'
+import { initDesktopWallpaper } from './desktopWallpaper'
+import { wallpaperScheme } from './wallpaperLibrary'
 
 // Register privileged scheme for local clips video playback
 protocol.registerSchemesAsPrivileged([
   ASSET_SCHEME,
+  COVER_CACHE_PROTOCOL,
+  { scheme: wallpaperScheme, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } },
   {
     scheme: 'local-media',
     privileges: {
@@ -365,6 +392,7 @@ let mainWindow: BrowserWindow | null = null
 let mainLifecycle: ReturnType<typeof bindMainWindowLifecycle> | null = null
 const autoLaunchSettings = createAutoLaunchSettings(app, process.execPath)
 let friendsWindow: BrowserWindow | null = null
+let friendsWindowReveal: ReturnType<typeof createFriendsWindowReveal> | undefined
 const addFriendReveal = createAddFriendReveal(() => mainWindow)
 let tray: Tray | null = null
 let isQuitting = false
@@ -553,6 +581,8 @@ function createSystemTray() {
   })
 }
 
+let wrappedTracking: ReturnType<typeof initWrappedTracking> | undefined
+
 async function createWindow() {
   setProcessMonitorMode(runtimeAppMode)
   const downloads = runtimeAppMode === 'launcher' ? await Promise.all([import('./torrentService'), import('./httpDownloadService')]) : null
@@ -587,6 +617,14 @@ async function createWindow() {
   })
 
   secureAppWindow(mainWindow)
+  const wrappedWindow = mainWindow
+  const syncWrappedVisibility = () => {
+    wrappedTracking?.setVisible(!wrappedWindow.isDestroyed() && wrappedWindow.isVisible() && !wrappedWindow.isMinimized())
+  }
+  wrappedWindow.on('show', syncWrappedVisibility).on('hide', syncWrappedVisibility)
+    .on('minimize', syncWrappedVisibility).on('restore', syncWrappedVisibility).on('closed', syncWrappedVisibility)
+  syncWrappedVisibility()
+  if (runtimeAppMode === 'launcher') installWandMapEmbed(mainWindow.webContents)
   mainWindow.on('app-command', (e, cmd) => {
     if (cmd === 'browser-backward') {
       e.preventDefault()
@@ -680,14 +718,12 @@ async function createWindow() {
 
   // Initialize IPC services
   initNetworkIPC()
+  initVoiceEffectsIPC()
   initClipboardIPC()
   initGameFpsIPC()
   initAccountPersistenceIPC()
   downloads?.[0].initTorrentIPC(ipcMain, mainWindow)
   downloads?.[1].initHttpDownloadIPC(ipcMain, mainWindow)
-  
-  // Initialize Auto Updater
-  initUpdater(mainWindow)
   
   // Initialize Discord RPC
   initDiscordRPC()
@@ -695,6 +731,7 @@ async function createWindow() {
   // Initialize Overlay IPC
   initOverlayManager(devUrl || 'http://127.0.0.1:5173', runtimeAppMode)
   app.once('will-quit',()=>performanceHotkey.stop())
+  app.once('will-quit',()=>screenshotHotkey.stop())
 
   // Initialize Media Service (Spotify, YouTube, etc.)
   const getMediaWindows = () => {
@@ -734,6 +771,8 @@ async function createWindow() {
     return wins
   })
 
+  initEquicordIPC()
+
   // Initialize Millennium Steam Client Mod Manager
   initMillenniumIPC(() => {
     const wins: BrowserWindow[] = []
@@ -757,12 +796,31 @@ async function createWindow() {
   }
 
   // Initialize Clips Studio IPC & Global Hotkey
-  initClipsIPC(mainWindow)
+  initClipsIPC(mainWindow, () => {
+    const game = getCurrentDetectedGame()
+    const settings = inMemorySettings ?? getSavedSettings()
+    return resolveGameClipSettings(loadClipSettings() as import('../src/types/game').ClipSettings, game,
+      resolveGameProfile(settings.gameProfiles as import('../src/services/gameProfiles').GameProfiles, game))
+  })
+  try { screenshotHotkey.apply(getSavedSettings().screenshotHotkey) }
+  catch (error) { console.warn('[Main] Screenshot shortcut registration failed:', error) }
   if(runtimeAppMode==='launcher')try{performanceHotkey.apply(getSavedSettings().overlayPerformanceHotkey)}catch(error){console.warn('[Main] Performance shortcut registration failed:',error)}
   initVoiceIPC(() => mainWindow)
   initAutoClipService(() => mainWindow, loadClipSettings,()=>runtimeAppMode==='launcher'&&getSavedSettings().overlayCS2Stats===true,()=>getOverlayWindow()?.webContents.send('cs2:stats',cs2Session.read()))
   if (runtimeAppMode === 'launcher') {
     initStreamManager()
+    initAirPlayPlayer(() => mainWindow, {
+      readVolume: () => getSavedSettings().airPlayVolume,
+      async saveVolume(value) {
+        const result = await saveSettingsPatch({ airPlayVolume: value })
+        if (!result.success) throw new Error(result.error)
+      },
+      readReceiverQuality: () => getSavedSettings().airPlayReceiverQuality,
+      async saveReceiverQuality(value) {
+        const result = await saveSettingsPatch({ airPlayReceiverQuality: value })
+        if (!result.success) throw new Error(result.error)
+      },
+    })
     initControllerBatteryService()
     initGamepadIPC()
   }
@@ -794,53 +852,83 @@ async function createWindow() {
 
 function createFriendsWindow() {
   if (friendsWindow && !friendsWindow.isDestroyed()) {
-    if (friendsWindow.isMinimized()) friendsWindow.restore()
-    friendsWindow.show()
-    friendsWindow.focus()
+    friendsWindowReveal?.open()
     return
   }
 
   const friendsOptions = friendsWindowOptions(path.join(__dirname, 'preload.js'), fs.existsSync(getAppIconPath()) ? getAppIconPath() : undefined)
-  friendsWindow = new BrowserWindow({ ...friendsOptions, webPreferences: { ...friendsOptions.webPreferences, additionalArguments: runtimeAppMode === 'clips' ? ['--eclipse-clips-mode'] : [] } })
-
-  secureAppWindow(friendsWindow)
+  const host = new BrowserWindow({ ...friendsOptions, webPreferences: { ...friendsOptions.webPreferences, additionalArguments: runtimeAppMode === 'clips' ? ['--eclipse-clips-mode'] : [] } })
+  friendsWindow = host
+  const reveal = createFriendsWindowReveal(host)
+  friendsWindowReveal = reveal
+  secureAppWindow(host)
   const devUrl = process.env['VITE_DEV_SERVER_URL']
   const indexPath = path.join(__dirname, '../dist/index.html')
 
-  if (devUrl) {
-    friendsWindow.loadURL(`${devUrl}#friends`)
-  } else if (fs.existsSync(indexPath)) {
-    friendsWindow.loadFile(indexPath, { hash: 'friends' })
-  } else {
-    friendsWindow.loadURL('http://127.0.0.1:5173/#friends')
-  }
-
-  friendsWindow.once('ready-to-show', () => {
-    friendsWindow?.show()
-    friendsWindow?.focus()
-  })
-
-  friendsWindow.on('closed', () => {
+  // A failed renderer should release the hidden window so the next click can retry.
+  const deadline = setTimeout(() => reveal.abort(), 15_000)
+  deadline.unref()
+  host.once('closed', () => {
+    clearTimeout(deadline)
+    if (friendsWindow !== host) return
     friendsWindow = null
+    friendsWindowReveal = undefined
+  })
+  const loaded = devUrl ? host.loadURL(`${devUrl}#friends`)
+    : fs.existsSync(indexPath) ? host.loadFile(indexPath, { hash: 'friends' })
+      : host.loadURL('http://127.0.0.1:5173/#friends')
+  void loaded.catch(error => {
+    if (host.isDestroyed()) return
+    console.warn('[FriendsWindow] Could not load:', error.message)
+    reveal.abort()
   })
 }
 
+function friendsDock() {
+  const host = mainWindow
+  if (!host || host.isDestroyed() || host.webContents.isDestroyed()) return
+  if (isBigPictureFullscreen(host) || normalizeFriendsPresentation((inMemorySettings ?? startupSettings).friendsPresentation) === 'drawer') return host
+}
+
+function focusFriendsDock() {
+  if (friendsWindow && !friendsWindow.isDestroyed()) friendsWindow.close()
+  restoreAndFocusMainWindow()
+}
+
+function openFriends() {
+  const dock = friendsDock()
+  if (!dock) { createFriendsWindow(); return }
+  focusFriendsDock()
+  dock.webContents.send('friends:show-drawer')
+}
+
 // ─── Friends Window IPC Handlers ──────────────────────────────────────────────
+ipcMain.handle('steam-profile:detect', detectSteamProfile)
 registerSocialStateRelay(ipcMain,
   () => mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined,
   () => friendsWindow && !friendsWindow.isDestroyed() ? friendsWindow.webContents : undefined)
 const chatWindow = registerChatWindowIPC(ipcMain, {
   owner: () => mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined,
   friends: () => friendsWindow && !friendsWindow.isDestroyed() ? friendsWindow.webContents : undefined,
+  dock: () => friendsDock()?.webContents,
+  focusDock: focusFriendsDock,
   open: () => createFriendsWindow(),
   uid: () => getSavedSettings().userUid || '',
   loadMuted: () => getSavedSettings().chatMutedFriends || {},
   saveMuted: async value => (await saveSettingsPatch({ chatMutedFriends: value })).success === true,
 })
+registerChatEncryptionIPC(ipcMain, (sender, uid) =>
+  uid === (inMemorySettings?.userUid ?? getSavedSettings().userUid)
+  && (sender === mainWindow?.webContents || sender === friendsWindow?.webContents))
 
-ipcMain.handle('open-friends-window', () => {
-  createFriendsWindow()
+ipcMain.handle('open-friends-window', async () => {
+  await settingsCommitQueue
+  openFriends()
   return { success: true }
+})
+
+ipcMain.on('friends-window-ready', event => {
+  friendsWindowReveal?.ready(event.sender)
 })
 
 ipcMain.handle('close-friends-window', () => {
@@ -1094,6 +1182,33 @@ ipcMain.on('window:maximize', () => {
 ipcMain.on('window:close', () => mainWindow?.close())
 ipcMain.handle('window:is-maximized', () => mainWindow?.isMaximized() ?? false)
 
+ipcMain.handle('window:set-big-picture', (event, enabled: unknown) => {
+  const window = mainWindow
+  if (!window || window.isDestroyed() || window.webContents !== event.sender || typeof enabled !== 'boolean') return false
+  return setBigPictureFullscreen(window, enabled)
+})
+
+const screenshotLibrary = createScreenshotLibrary(() => getClipsDirectory(loadClipSettings().savePath), () => loadClipSettings().selectedMonitorId)
+async function captureScreenshot() {
+  const result = await screenshotLibrary.capture()
+  const settings = getSavedSettings()
+  const de = settings.language === 'de'
+  const target = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined
+  target?.webContents.send('clips:screenshot-result', result)
+  if (!target?.isFocused() && settings.desktopNotifications !== false && (result.success || result.error !== 'busy')) {
+    void showDesktopNotification({
+      title: result.success ? (de ? 'Screenshot gespeichert' : 'Screenshot saved') : (de ? 'Screenshot fehlgeschlagen' : 'Screenshot failed'),
+      body: result.success ? '' : de ? 'Prüfe die Aufnahmequelle und den Speicherordner in den Clip-Einstellungen.' : 'Check the capture source and save folder in Clip settings.',
+      silent: true,
+    })
+  }
+  return result
+}
+const screenshotHotkey = new GlobalActionHotkey(globalShortcut, captureScreenshot, DEFAULT_SCREENSHOT_HOTKEY, 'Screenshot', true)
+ipcMain.handle('clips:list-screenshots', event => event.sender === mainWindow?.webContents ? screenshotLibrary.list() : [])
+ipcMain.handle('clips:reveal-screenshot', (event, id: unknown) => event.sender === mainWindow?.webContents && screenshotLibrary.reveal(id))
+ipcMain.handle('clips:screenshot-shortcut', event => event.sender === mainWindow?.webContents ? screenshotHotkey.binding : '')
+
 ipcMain.on('window:set-size', (e, width: number, height: number, center: boolean) => {
   if (mainWindow) {
     mainWindow.setMinimumSize(1100, 700)
@@ -1136,6 +1251,8 @@ ipcMain.handle('system:open-path', async (_event, fullPath: string) => {
 })
 
 // ─── Game Scanner ────────────────────────────────────────────────────────────
+const scannedLaunchTargets = new Map<string, { name: string; executable?: string; steamId?: number }>()
+
 ipcMain.handle('games:current', () => {
   return getCurrentDetectedGame()
 })
@@ -1148,6 +1265,7 @@ ipcMain.handle('games:scan', async (_event, options?: { scanUninstalledSteam?: b
       mainWindow?.webContents.send('games:scan-progress', progress)
     }, options)
     games.forEach(g => {
+      if (g.launchUrl && g.installed !== false) scannedLaunchTargets.set(g.launchUrl, g)
       if (g.executable) registerGameExe(g.executable, g.name, g.steamId)
       if (g.installPath && g.installPath.endsWith('.exe')) {
         registerGameExe(path.basename(g.installPath), g.name)
@@ -1240,60 +1358,86 @@ ipcMain.handle('games:uninstall', async (_event, game: { id: string; name: strin
 })
 
 // ─── Game Launch ─────────────────────────────────────────────────────────────
-let runningGameProcess: LaunchedProcess | null = null
+let lastGameLaunch: { url: string; time: number; exe?: string } | undefined
+let dispatchingGameLaunch = false
+let stoppingGame = false
 
-ipcMain.handle('games:launch', async (_event, launchUrl: string) => {
+function sendGameSession() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const active = getCurrentDetectedGame()
+  if (active) mainWindow.webContents.send('games:started', { name: active.name, startTime: active.startTime })
+  else mainWindow.webContents.send('games:stopped')
+}
+
+async function launchGameTarget(launchUrl: string) {
+  if (stoppingGame || dispatchingGameLaunch) return { success: false, error: 'Another game action is in progress' }
+  dispatchingGameLaunch = true
   try {
     if (typeof launchUrl !== 'string' || !launchUrl.trim()) throw new Error('Missing game launch target')
+    const launch: NonNullable<typeof lastGameLaunch> = { url: launchUrl, time: Date.now() }
     if (!launchUrl.includes('://') && /\.exe$/i.test(launchUrl)) {
       registerGameExe(path.basename(launchUrl), path.basename(launchUrl, '.exe'), undefined, true)
     }
 
-    if (launchUrl.startsWith('eclipse-game:')) {
+    if (launchUrl.startsWith('eclipse-game://minecraft/')) {
+      await launchMinecraftGame(launchUrl)
+    } else if (launchUrl.startsWith('eclipse-game:')) {
       await launchRiotGame(launchUrl)
     } else if (launchUrl.includes('://')) {
       await openAllowedExternal(launchUrl)
     } else {
       // Custom .exe path
-      runningGameProcess = await launchExecutable(launchUrl, child => {
-        if (runningGameProcess !== child) return
-        runningGameProcess = null
+      launch.exe = path.basename(launchUrl).toLowerCase()
+      await launchExecutable(launchUrl, () => {
         setTimeout(() => {
-          const detected = getCurrentDetectedGame()
-          if (mainWindow && !mainWindow.isDestroyed() && !detected) {
-            mainWindow.webContents.send('games:stopped')
-          }
-        }, 5000)
+          if (lastGameLaunch !== launch || stoppingGame || getCurrentDetectedGame()) return
+          lastGameLaunch = undefined
+          sendGameSession()
+        }, 5000).unref()
       })
     }
+    lastGameLaunch = launch
     return { success: true }
 
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err)
     return { success: false, error: message }
+  } finally { dispatchingGameLaunch = false }
+}
+
+ipcMain.handle('games:launch', (_event, launchUrl: string) => launchGameTarget(launchUrl))
+
+ipcMain.handle('games:stop', async ({ sender }, request: GameStopRequest) => {
+  if (sender !== mainWindow?.webContents || typeof request?.name !== 'string' || !request.name.trim() || request.name.length > 256) {
+    return { success: false, error: 'Invalid game stop request' }
   }
-})
-
-ipcMain.handle('games:stop', async () => {
+  if (process.platform !== 'win32' || stoppingGame || dispatchingGameLaunch) return { success: false, error: 'Game stop unavailable' }
+  const launch = request.launchUrl && lastGameLaunch?.url === request.launchUrl ? lastGameLaunch : undefined
+  const active = getCurrentDetectedGame()
+  const matches = active && normalizeGameName(active.name) === normalizeGameName(request.name)
+  const target = matches && (active.startTime === request.startedAt || launch) ? active : null
+  if (!target && !launch) return { success: false, error: 'The selected game session changed' }
+  const steamId = Number(/^steam:\/\/(?:rungameid|run)\/(\d+)(?:\/|$)/i.exec(launch?.url || '')?.[1]) || undefined
+  stoppingGame = true
+  const resumeDetection = pauseGameDetectionForStop()
   try {
-    const pid = getCurrentDetectedGamePid() || runningGameProcess?.pid
-    if (pid && Number.isSafeInteger(pid) && pid > 0) {
-      if (process.platform === 'win32') {
-        await new Promise<void>((resolve, reject) => {
-          execFile('taskkill.exe', ['/F', '/T', '/PID', String(pid)], { windowsHide: true, timeout: 10_000 }, err => err ? reject(err) : resolve())
-        })
-      } else {
-        process.kill(pid)
-      }
-    }
-    runningGameProcess = null
-
-    resetCurrentDetectedGame()
-    mainWindow?.webContents.send('games:stopped')
+    const registered = launch && (scannedLaunchTargets.get(launch.url) ||
+      (launch.url.startsWith('com.epicgames.launcher://') ? (await discoverEpicGames()).find(game => game.launchUrl === launch.url) : undefined))
+    const riot = launch && /^eclipse-game:\/\/riot\/(valorant|league_of_legends)$/.exec(launch.url)?.[1]
+    const knownName = target?.name || registered?.name || (steamId === 252950 ? 'Rocket League' : riot ? getNonSteamGame(riot.replace(/_/g, '-'))?.name : undefined)
+    const exe = target?.exeName || (registered?.executable ? path.basename(registered.executable) : launch?.exe)
+    const executables = gameExecutablesForStop(knownName || '', exe, steamId)
+    await stopWindowsGame(executables, !target && !!launch && !launch.exe && Date.now() - launch.time < 90_000)
+    const lastExe = lastGameLaunch?.exe
+    if ((launch && lastGameLaunch === launch) || (target && lastExe && executables.includes(lastExe))) lastGameLaunch = undefined
+    if (target) confirmDetectedGameStopped(target)
+    else sendGameSession()
     return { success: true }
-  } catch (err: any) {
-    mainWindow?.webContents.send('games:stopped')
-    return { success: false, error: err.message }
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : 'Game stop failed' }
+  } finally {
+    resumeDetection()
+    stoppingGame = false
   }
 })
 
@@ -1387,6 +1531,7 @@ ipcMain.handle('app:switch-mode', async (event, value: unknown) => {
 
 let writeSettingsTimeout: NodeJS.Timeout | null = null
 let inMemorySettings: Record<string, unknown> | null = null
+let syncGameWallpaper = () => {}
 
 ipcMain.handle('settings:get', () => {
   try {
@@ -1414,16 +1559,23 @@ function saveSettingsPatch(data: Record<string, unknown>|(()=>Record<string,unkn
 }
 async function commitSettingsPatch(data: Record<string, unknown>) {
   let rollbackHotkey:(()=>void)|undefined
+  let rollbackScreenshotHotkey:(()=>void)|undefined
   try {
     if (!inMemorySettings) {
       inMemorySettings = getSavedSettings()
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid settings patch')
     data = withoutRetiredSettings(data)
+    if ('gameProfiles' in data) data = { ...data, gameProfiles: normalizeGameProfiles(data.gameProfiles) }
     const previousSettings = inMemorySettings || {}
     if(runtimeAppMode==='launcher'&&'overlayPerformanceHotkey' in data){
       const previous=performanceHotkey.binding;performanceHotkey.apply(data.overlayPerformanceHotkey)
       rollbackHotkey=()=>performanceHotkey.apply(previous)
+    }
+    if ('screenshotHotkey' in data) {
+      const previous = screenshotHotkey.binding
+      screenshotHotkey.apply(data.screenshotHotkey)
+      rollbackScreenshotHotkey = () => screenshotHotkey.apply(previous)
     }
     const startupChanged = 'startOnBoot' in data || 'startMinimized' in data
     const previousStartup = startupChanged ? autoLaunchSettings.read(previousSettings.startMinimized === true) : undefined
@@ -1467,9 +1619,12 @@ async function commitSettingsPatch(data: Record<string, unknown>) {
     updateSettingsInMemory(newSettings)
     if('overlayCS2Stats' in data)refreshAutoClipSettings()
     syncOverlaySettingsLive(newSettings)
+    if ('gameProfiles' in data) syncGameWallpaper()
+    if ('petEnabled' in data || 'petAlwaysOnTop' in data || 'petHideWhileGaming' in data || 'petRoam' in data || 'petLocalAnswers' in data || 'language' in data) desktopPet?.apply(newSettings)
     return { success: true }
   } catch (err: unknown) {
     try{rollbackHotkey?.()}catch{}
+    try{rollbackScreenshotHotkey?.()}catch{}
     const message = err instanceof Error ? err.message : String(err)
     return { success: false, error: message }
   }
@@ -1527,12 +1682,13 @@ ipcMain.handle('notification:show', async (_event, options: { title?: unknown; b
   return { success }
 })
 
-ipcMain.handle('overlay:open-edit', (_event, game: unknown) => {
+ipcMain.handle('overlay:open-edit', async (_event, game: unknown) => {
   const s = getSavedSettings()
+  const steamProfile = s.overlayRLSteam ? await detectSteamProfile() : null
   if (game !== undefined) {
     if (!isCrosshairGameId(game)) throw new Error('Unknown game overlay profile')
     const target = CROSSHAIR_GAMES.find(target => target.id === game)!
-    openOverlayEditMode(buildOverlayData(s, { name: target.name }))
+    openOverlayEditMode(buildOverlayData(s, { name: target.name }, 0, steamProfile))
     return
   }
   openOverlayEditMode({
@@ -1554,7 +1710,7 @@ ipcMain.handle('overlay:open-edit', (_event, game: unknown) => {
       rlControllerScale: s.rlControllerScale || 80,
       metrics: s.overlayMetrics,
       crosshairConfig: s.crosshairConfig,
-      steamProfileUrl: s.steamProfileUrl,
+      steamProfileUrl: steamProfile,
       rlSteamAvatarScale: s.rlSteamAvatarScale,
       overlayMedia: s.overlayMedia,
       overlayMediaSource: s.overlayMediaSource,
@@ -1828,7 +1984,32 @@ ipcMain.handle('rl:fetch-steam-avatar', async (_, url: string) => {
 app.whenReady().then(async () => {
   await releaseInheritedMemoryLimits()
   initAssetProtocol()
+  initCoverCacheProtocol()
+  wrappedTracking = initWrappedTracking(wrappedClipTimestamps)
+  initWrappedCardIPC()
+  app.once('will-quit', onActiveGameChange(() => wrappedTracking?.setGame(getCurrentDetectedGame()?.name)))
+  powerMonitor.on('suspend', () => wrappedTracking?.setSuspended(true))
+  powerMonitor.on('resume', () => wrappedTracking?.setSuspended(false))
   initRendererPermissions(session.defaultSession)
+  initUpdater({
+    getWindow: () => mainWindow,
+    isAutoCheckEnabled: () => (inMemorySettings || startupSettings).autoCheckUpdates !== false,
+    getLanguage: () => (inMemorySettings || startupSettings).language === 'en' ? 'en' : 'de',
+    prepareToRestart: () => !isQuitting && !hasDownloadWork() && beginModeSwitch(),
+    cancelRestart: cancelModeSwitch,
+    isGaming: isAnyGameRunning,
+    async notifyAvailable(version) {
+      const settings = inMemorySettings ?? getSavedSettings()
+      if (settings.announcedAppUpdate === version) return
+      const de = settings.language !== 'en'
+      const shown = await showDesktopNotification({
+        title: de ? 'Eclipse-Update verfügbar' : 'Eclipse update available',
+        body: de ? `Eclipse v${version} wird im Hintergrund geladen.` : `Eclipse v${version} is downloading in the background.`,
+        silent: isAnyGameRunning(),
+      }, restoreAndFocusMainWindow)
+      if (shown && !isQuitting) await saveSettingsPatch({ announcedAppUpdate: version })
+    },
+  })
 
   try {
     protocol.handle('local-media', request => {
@@ -1843,7 +2024,42 @@ app.whenReady().then(async () => {
     console.warn('[Protocol] local-media registration error:', err)
   }
 
+  const desktopWallpaper = initDesktopWallpaper(() => mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined, isAnyGameRunning())
+  syncGameWallpaper = () => {
+    if (isQuitting) return
+    const game = getCurrentDetectedGame()
+    const settings = inMemorySettings ?? startupSettings
+    const profile = resolveGameProfile(settings.gameProfiles as import('../src/services/gameProfiles').GameProfiles, game)
+    desktopWallpaper.setGameRunning(!!game, profile?.wallpaper)
+  }
+  const stopWallpaperGameListener = onActiveGameChange(syncGameWallpaper)
+  syncGameWallpaper()
+  app.once('before-quit', () => { stopWallpaperGameListener(); syncGameWallpaper = () => {}; desktopWallpaper.dispose() })
   await createWindow()
+  desktopWallpaper.restore()
+  desktopPet = initDesktopPet({
+    devUrl: DEV_SERVER_URL,
+    mainWindow: () => mainWindow,
+    launchGame: launchGameTarget,
+    closeGame: title => closePetGameWindow(title, getDetectedGameWindows()),
+    openBrowser: openExternalApplication,
+    closeBrowser: closePetBrowserWindow,
+    openFolder: async folder => !(await openExternalPath(app.getPath(folder))),
+    openUtility: async utility => process.platform === 'win32' && !(await openExternalPath(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', utility === 'calculator' ? 'calc.exe' : 'notepad.exe'))),
+    getActiveGameName: () => getCurrentDetectedGame()?.name,
+    openView: view => {
+      if (view === 'friends') { openFriends(); return true }
+      if (runtimeAppMode === 'clips' && !['clips', 'profile', 'settings'].includes(view)) return false
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return false
+      restoreAndFocusMainWindow()
+      mainWindow.webContents.send('pet:navigate', view)
+      return true
+    },
+  })
+  desktopPet.setGameRunning(isAnyGameRunning())
+  app.once('will-quit', onGameRunningChange(running => { if (!isQuitting) desktopPet?.setGameRunning(running) }))
+  desktopPet.apply(getSavedSettings())
+  mainWindow?.webContents.send('pet:library-request')
 
   // Register global hotkey F9 to toggle and bring Steam Inspector to front
   try {

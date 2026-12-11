@@ -2,6 +2,9 @@ import { controlDownload } from './downloadControls'
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import type { CrosshairGameId } from '../src/services/gameCrosshairs'
 import type { SocialSnapshot, SocialRefreshRequest, SocialRefreshResult } from '../src/types/socialState'
+import type { AppUpdateState } from '../src/types/appUpdate'
+import type { PetGame, PetView } from '../src/types/desktopPet'
+import type { ChatEncryptionAPI } from '../src/types/chatEncryption'
 
 let mediaSubscribers = 0
 let latestMetrics: Record<string, unknown> | undefined
@@ -11,7 +14,7 @@ ipcRenderer.on('rl:mmr-update', (_event, data: unknown) => { latestRLState = dat
 ipcRenderer.on('metrics:update', (_event, data: Record<string, unknown>) => { latestMetrics = data })
 
 export type ScanProgress = {
-  stage: 'steam' | 'epic' | 'riot' | 'rockstar' | 'roblox' | 'done'
+  stage: 'steam' | 'epic' | 'riot' | 'rockstar' | 'roblox' | 'minecraft' | 'done'
   message: string
   count: number
 }
@@ -36,13 +39,44 @@ export type Settings = {
 
 // Expose a typed API to the renderer via window.electronAPI
 contextBridge.exposeInMainWorld('electronAPI', {
+  wallpaper: {
+    liveCatalog: (query: import('../src/types/wallpapers').LiveWallpaperQuery) => ipcRenderer.invoke('wallpaper:live-catalog', query),
+    liveDetails: (page: string) => ipcRenderer.invoke('wallpaper:live-details', page),
+    applyLive: (page: string, display: string) => ipcRenderer.invoke('wallpaper:apply-live', page, display),
+    setLiveFavorite: (item: import('../src/types/wallpapers').LiveWallpaperEntry, favorite: boolean) => ipcRenderer.invoke('wallpaper:live-favorite', item, favorite),
+    downloadLive: (page: string) => ipcRenderer.invoke('wallpaper:live-download', page),
+    deleteLiveDownload: (page: string) => ipcRenderer.invoke('wallpaper:delete-live-download', page),
+    catalog: (query: import('../src/types/wallpapers').WorkshopWallpaperQuery) => ipcRenderer.invoke('wallpaper:catalog', query),
+    install: (id: string) => ipcRenderer.invoke('wallpaper:install', id),
+    local: (refresh?: boolean) => ipcRenderer.invoke('wallpaper:local', refresh),
+    import: () => ipcRenderer.invoke('wallpaper:import'),
+    state: () => ipcRenderer.invoke('wallpaper:state'),
+    preview: (id: string) => ipcRenderer.invoke('wallpaper:preview', id),
+    reveal: (id: string) => ipcRenderer.invoke('wallpaper:reveal', id),
+    apply: (id: string, display: string, still: boolean) => ipcRenderer.invoke('wallpaper:apply', id, display, still),
+    stop: (display?: string) => ipcRenderer.invoke('wallpaper:stop', display),
+    setPerformance: (settings: Partial<import('../src/types/wallpapers').WallpaperPerformance>) => ipcRenderer.invoke('wallpaper:performance', settings),
+    subscribe: (listener: (state: import('../src/types/wallpapers').WallpaperState) => void) => {
+      const receive = (_event: Electron.IpcRendererEvent, state: import('../src/types/wallpapers').WallpaperState) => listener(state)
+      ipcRenderer.on('wallpaper:state', receive)
+      return () => { ipcRenderer.removeListener('wallpaper:state', receive) }
+    },
+  },
   appMode: process.argv.includes('--eclipse-clips-mode') ? 'clips' : 'launcher',
+  detectSteamProfile: () => ipcRenderer.invoke('steam-profile:detect'),
   switchAppMode: (mode: 'launcher' | 'clips') => ipcRenderer.invoke('app:switch-mode', mode),
   clipboard: {
     writeText: (value: string) => ipcRenderer.invoke('clipboard:write-text', value),
   },
   isOverlay: typeof process !== 'undefined' && Array.isArray(process?.argv) && process.argv.includes('--is-overlay'),
   
+  voiceEffects: {
+    get: () => ipcRenderer.invoke('voice-effects:get'),
+    set: (deviceId: string, effect: import('../src/types/voiceEffects').VoiceEffect) => ipcRenderer.invoke('voice-effects:set', deviceId, effect),
+    openDeviceSelector: () => ipcRenderer.invoke('voice-effects:device-selector'),
+    getClownfish: () => ipcRenderer.invoke('voice-effects:clownfish-status'),
+    setClownfish: (selection: import('../src/types/voiceEffects').ClownfishSelection) => ipcRenderer.invoke('voice-effects:clownfish-set', selection),
+  },
   nativeMicrophone: {
     list: () => ipcRenderer.invoke('microphone:list'),
     start: (id: string, deviceId: string) => ipcRenderer.invoke('microphone:start', id, deviceId),
@@ -69,6 +103,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getAutoLaunchStatus: () => ipcRenderer.invoke('system:get-auto-launch'),
   openStartupSettings: () => ipcRenderer.invoke('system:open-startup-settings'),
   getWindowState: () => ipcRenderer.invoke('window:get-state'),
+  setBigPictureFullscreen: (enabled: boolean) => ipcRenderer.invoke('window:set-big-picture', enabled),
+  listScreenshots: () => ipcRenderer.invoke('clips:list-screenshots'),
+  revealScreenshot: (id: string) => ipcRenderer.invoke('clips:reveal-screenshot', id),
+  getScreenshotShortcut: () => ipcRenderer.invoke('clips:screenshot-shortcut'),
+  onScreenshotResult: (callback: (result: import('../src/types/screenshot').ScreenshotResult) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, result: import('../src/types/screenshot').ScreenshotResult) => callback(result)
+    ipcRenderer.on('clips:screenshot-result', handler)
+    return () => ipcRenderer.removeListener('clips:screenshot-result', handler)
+  },
   onMemoryPressure: (callback: () => void) => {
     const handler = () => callback()
     ipcRenderer.on('memory:pressure', handler)
@@ -111,12 +154,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   launchGame: (launchUrl: string) => ipcRenderer.invoke('games:launch', launchUrl),
   uninstallGame: (game: { id: string; name: string; installPath?: string; launchUrl?: string; steamId?: number; appId?: string; platform?: string }) =>
     ipcRenderer.invoke('games:uninstall', game),
-  stopGame: () => ipcRenderer.invoke('games:stop'),
+  stopGame: (request: import('../src/types/game').GameStopRequest) => ipcRenderer.invoke('games:stop', request),
   onGameStopped: (callback: () => void) => {
     const handler = () => callback()
     ipcRenderer.on('games:stopped', handler)
     return () => ipcRenderer.removeListener('games:stopped', handler)
   },
+
+  getWrappedOverview: () => ipcRenderer.invoke('wrapped:get'),
+  exportWrappedCard: (request: import('../src/services/wrappedCardFormat').WrappedCardRequest) => ipcRenderer.invoke('wrapped:export-card', request),
+  markWrappedSeen: (month: string) => ipcRenderer.invoke('wrapped:seen', month),
 
   // Playtime persistence
   getPlaytime: () => ipcRenderer.invoke('playtime:get'),
@@ -201,7 +248,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   showClipToast: (data: any) => ipcRenderer.invoke('overlay:show-clip-toast', data),
   dismissClipToast: () => ipcRenderer.invoke('overlay:dismiss-clip-toast'),
 
-  onGameStarted: (callback: (data: { name: string; startTime: number }) => void) => {
+  onGameStarted: (callback: (data: { name: string; startTime: number; exeName?: string }) => void) => {
     const handler = (_: any, data: { name: string; startTime: number }) => callback(data)
     ipcRenderer.on('games:started', handler)
     return () => ipcRenderer.removeListener('games:started', handler)
@@ -213,6 +260,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Settings persistence
   getSettings: () => ipcRenderer.invoke('settings:get'),
+  desktopPet: {
+    setLibrary: (games: PetGame[]) => ipcRenderer.invoke('pet:library', games),
+    dock: () => ipcRenderer.invoke('pet:dock-from-settings'),
+    onLibraryRequest: (callback: () => void) => {
+      const listener = () => callback()
+      ipcRenderer.on('pet:library-request', listener)
+      return () => { ipcRenderer.removeListener('pet:library-request', listener) }
+    },
+    onNavigate: (callback: (view: PetView) => void) => {
+      const listener = (_: Electron.IpcRendererEvent, view: PetView) => callback(view)
+      ipcRenderer.on('pet:navigate', listener)
+      return () => { ipcRenderer.removeListener('pet:navigate', listener) }
+    },
+  },
   setSettings: (data: Partial<Settings>) => ipcRenderer.invoke('settings:set', data),
   onSettingsUpdate: (callback: (settings: any) => void) => {
     const handler = (_: any, data: any) => callback(data)
@@ -282,6 +343,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // Friends Window (Standalone Desktop Window)
+  chatEncryption: {
+    publicKey: uid => ipcRenderer.invoke('chat:public-key', uid),
+    seal: (uid, context, peerKey, text) => ipcRenderer.invoke('chat:seal', uid, context, peerKey, text),
+    open: (uid, context, envelope) => ipcRenderer.invoke('chat:open-message', uid, context, envelope),
+    safetyCode: (uid, peer, peerKey) => ipcRenderer.invoke('chat:safety-code', uid, peer, peerKey),
+    exportBackup: (uid, expectedKey) => ipcRenderer.invoke('chat:export-backup', uid, expectedKey),
+    importBackup: (uid, expectedKey, code) => ipcRenderer.invoke('chat:import-backup', uid, expectedKey, code),
+  } satisfies ChatEncryptionAPI,
   chatNotifications: {
     setContext: (context: { uid: string; peerId: string | null; visible: boolean }) => ipcRenderer.send('chat:context', context),
     isActive: (uid: string, peer: string) => ipcRenderer.invoke('chat:active', uid, peer),
@@ -291,7 +360,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('chat:muted', handler); return () => { ipcRenderer.removeListener('chat:muted', handler) }
     },
     open: (peer: string) => ipcRenderer.invoke('chat:open', peer),
-    pending: () => ipcRenderer.invoke('chat:pending'),
+    pending: (acknowledgedPeer?: string) => ipcRenderer.invoke('chat:pending', acknowledgedPeer),
     onOpen: (callback: (peer: string) => void) => {
       const handler = (_: Electron.IpcRendererEvent, peer: string) => callback(peer)
       ipcRenderer.on('chat:open', handler); return () => { ipcRenderer.removeListener('chat:open', handler) }
@@ -314,6 +383,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     completeRefresh: (result: SocialRefreshResult) => ipcRenderer.send('social:refreshed', result),
   },
   openFriendsWindow: () => ipcRenderer.invoke('open-friends-window'),
+  onOpenFriendsDrawer: (listener: () => void) => {
+    const handler = () => listener()
+    ipcRenderer.on('friends:show-drawer', handler)
+    return () => { ipcRenderer.removeListener('friends:show-drawer', handler) }
+  },
+  friendsWindowReady: () => ipcRenderer.send('friends-window-ready'),
   closeFriendsWindow: () => ipcRenderer.invoke('close-friends-window'),
   openSteamMonitorWindow: () => ipcRenderer.invoke('open-steam-monitor-window'),
   closeSteamMonitorWindow: () => ipcRenderer.invoke('close-steam-monitor-window'),
@@ -362,11 +437,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     if (result?.aborted) throw new DOMException('The operation was aborted.', 'AbortError')
     return result
   },
-  prefetchArtwork: (request: { id: string; url: string }) => ipcRenderer.invoke('artwork:prefetch', request),
+  coverCache: true,
+  prefetchArtwork: (request: { id: string; url: string; storeCover?: boolean }) => ipcRenderer.invoke('artwork:prefetch', request),
 
   // Auto Updater
+  getUpdaterStatus: () => ipcRenderer.invoke('updater:get-status'),
   checkUpdate: () => ipcRenderer.invoke('updater:check'),
-  downloadUpdate: (url?: string) => ipcRenderer.invoke('updater:download', url),
   installUpdate: () => ipcRenderer.invoke('updater:install'),
 
   // Generic invoke for other commands
@@ -379,8 +455,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener(channel, handler)
   },
 
-  onUpdaterEvent: (callback: (payload: { status: string, data?: any }) => void) => {
-    const handler = (_: Electron.IpcRendererEvent, payload: any) => callback(payload)
+  onUpdaterStatus: (callback: (state: AppUpdateState) => void) => {
+    const handler = (_: Electron.IpcRendererEvent, state: AppUpdateState) => callback(state)
     ipcRenderer.on('updater:status', handler)
     return () => ipcRenderer.removeListener('updater:status', handler)
   },
@@ -421,6 +497,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveClip: (payload: any) => ipcRenderer.invoke('clips:save', payload),
     listClips: () => ipcRenderer.invoke('clips:list'),
     deleteClip: (clipId: string) => ipcRenderer.invoke('clips:delete', clipId),
+    setProtected: (clipId: string, enabled: boolean) => ipcRenderer.invoke('clips:set-protected', clipId, enabled),
     updateMeta: (payload: { clipId: string; title: string; tags?: string[] }) => ipcRenderer.invoke('clips:update-meta', payload),
     shareConfig: () => ipcRenderer.invoke('clips:share-config'),
     shareLinks: (filePath:string) => ipcRenderer.invoke('clips:share-links',filePath),
@@ -437,7 +514,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveDraft: (payload: { clipId: string; draft: { state: import('../src/services/clipEdits').ClipEditState; sourceDuration: number } | null }) => ipcRenderer.invoke('clips:save-draft', payload),
     openFolder: (filePath: string) => ipcRenderer.invoke('clips:open-folder', filePath),
     copyFile: (filePath: string) => ipcRenderer.invoke('clips:copy-file', filePath),
-    exportClip: (payload: { filePath: string; suggestedName: string }) => ipcRenderer.invoke('clips:export', payload),
+    exportClip: (payload: import('../src/services/clipEdits').ClipExportRequest) => ipcRenderer.invoke('clips:export', payload),
     optimizeClip: (payload: { clipId: string; quality?: 'balanced' | 'discord' }) => ipcRenderer.invoke('clips:optimize', payload),
     readVideoData: (filePath: string) => ipcRenderer.invoke('clips:read-video-data', filePath),
     analyzeClip: (clipId: string) => ipcRenderer.invoke('clips:analyze', clipId),
@@ -491,6 +568,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getSources: () => ipcRenderer.invoke('stream:get-sources'),
     setTitle: (title: string) => ipcRenderer.invoke('stream:set-title', title),
     setResolution: (width: number, height: number) => ipcRenderer.invoke('stream:set-resolution', { width, height }),
+    airPlay: {
+      status: () => ipcRenderer.invoke('stream:airplay-status'),
+      start: (quality: import('../src/types/airPlay').AirPlayQuality) => ipcRenderer.invoke('stream:airplay-start', quality),
+      stop: () => ipcRenderer.invoke('stream:airplay-stop'),
+      setVolume: (value: number) => ipcRenderer.invoke('stream:airplay-volume', value),
+      showVolumePanel: (open: boolean) => ipcRenderer.invoke('stream:airplay-volume-panel', open),
+      player: (action: import('../src/types/airPlay').AirPlayPlayerAction) => ipcRenderer.invoke('stream:airplay-player', action),
+      onStatus: (callback: (status: import('../src/types/airPlay').AirPlayStatus) => void) => {
+        const handler = (_event: Electron.IpcRendererEvent, status: import('../src/types/airPlay').AirPlayStatus) => callback(status)
+        ipcRenderer.on('stream:airplay-update', handler)
+        return () => ipcRenderer.removeListener('stream:airplay-update', handler)
+      },
+    },
     onGameUpdate: (callback: (data: { gameName: string | null; title: string }) => void) => {
       const handler = (_: any, data: any) => callback(data)
       ipcRenderer.on('stream:game-update', handler)
@@ -565,6 +655,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('vencord:status', handler)
       return () => ipcRenderer.removeListener('vencord:status', handler)
     }
+  },
+
+  equicord: {
+    getStatus: () => ipcRenderer.invoke('equicord:get-status'),
+    install: () => ipcRenderer.invoke('equicord:install'),
+    repair: () => ipcRenderer.invoke('equicord:repair'),
+    uninstall: () => ipcRenderer.invoke('equicord:uninstall'),
   },
 
   // ─── Millennium Steam Client Mod Manager ─────────────────────────────────

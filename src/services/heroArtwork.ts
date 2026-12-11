@@ -1,5 +1,6 @@
 import { getHeroUrl, getLogoUrl, getPlaceholderHero } from './assetHelper'
 import { getSteamArtwork } from './steamArtwork'
+import { coverCacheUrl } from './coverCacheUrl'
 
 export interface HeroArtwork { url: string; logo?: string }
 const cache = new Map<string, HeroArtwork>()
@@ -39,29 +40,34 @@ export function loadDecodedImage(url: string, signal: AbortSignal, timeoutMs = 7
   })
 }
 
+async function resolveDecodedCover(source: string, signal: AbortSignal, timeout?: number): Promise<string | undefined> {
+  const local = coverCacheUrl(source)
+  if (local !== source && await loadDecodedImage(local, signal, timeout)) return local
+  if (await loadDecodedImage(source, signal, timeout)) return source
+}
+
 async function prepare(appId:number,name:string,fallback:string|undefined,preferred:string|undefined,key:string,signal:AbortSignal):Promise<HeroArtwork|null> {
   let logo:string|undefined
   // Optional logos load in parallel. A missing logo must never delay a ready
   // background; late logos are used only on a later visit, never mid-fade.
-  void loadDecodedImage(getLogoUrl(appId),signal,800).then(ready => {
+  void resolveDecodedCover(getLogoUrl(appId),signal,800).then(ready => {
     if (!ready || signal.aborted) return
-    logo = getLogoUrl(appId)
+    logo = ready
     const saved = cache.get(key)
     if (saved) cache.set(key,{...saved,logo})
   })
-  let url = preferred || getHeroUrl(appId)
-  if (!await loadDecodedImage(url,signal)) {
-    if (signal.aborted) return null
+  const initial = preferred || getHeroUrl(appId)
+  let url = await resolveDecodedCover(initial, signal)
+  if (!url && !signal.aborted) {
     const assets = await getSteamArtwork(appId)
-    const candidates = [...new Set([assets?.hero,getHeroUrl(appId),fallback,assets?.header,`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`,getPlaceholderHero(name)].filter((value):value is string => !!value && value!==url))]
-    let ready=false
+    const candidates = [...new Set([assets?.hero,getHeroUrl(appId),fallback,assets?.header,'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/' + appId + '/header.jpg',getPlaceholderHero(name)].filter((value):value is string => !!value && value!==initial))]
     for (const candidate of candidates) {
       if (signal.aborted) return null
-      if (await loadDecodedImage(candidate,signal)) { url=candidate;ready=true;break }
+      url = await resolveDecodedCover(candidate, signal)
+      if (url) break
     }
-    if (!ready) return null
   }
-  if (signal.aborted) return null
+  if (!url || signal.aborted) return null
   const artwork:HeroArtwork = {url,...(logo?{logo}:{})}
   cache.set(key,artwork)
   while (cache.size>16) cache.delete(cache.keys().next().value!)

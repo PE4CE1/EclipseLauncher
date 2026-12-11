@@ -9,5 +9,8 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    { "collectionGroup": "chats", "fieldPath": "lastSealed", "indexes": [] },
+    { "collectionGroup": "messages", "fieldPath": "sealed", "indexes": [] }
+  ]
 }

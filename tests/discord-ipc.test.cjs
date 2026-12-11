@@ -139,21 +139,19 @@ test('native Discord IPC decodes combined PING/ACK frames and responds with PONG
   assert.equal(f.messages.at(-1).args.activity.name, 'Second')
 })
 
-test('presence follows the actual game PID and clears its previous association on transitions and disable', async t => {
+test('a game switch replaces the Eclipse activity without a clear for another PID', async t => {
   const f = await fixture(t)
-  f.connection.publish({ name: 'Fortnite', processId: 12345 }, '1534714200813863136')
+  f.connection.publish({ name: 'Dub Together with Eclipse' }, '1534714200813863136')
   await until(() => f.messages.length === 1)
-  assert.equal(f.messages[0].args.pid, 12345)
-  assert.equal(f.messages[0].args.activity.processId, undefined)
-  f.connection.publish({ name: 'Fortnite', processId: 54321 }, '1534714200813863136')
-  await until(() => f.messages.length === 3)
-  assert.equal(f.messages[1].args.pid, 12345)
-  assert.equal(f.messages[1].args.activity, undefined)
-  assert.equal(f.messages[2].args.pid, 54321)
+  f.connection.publish({ name: 'VALORANT with Eclipse' }, '1534714200813863136')
+  await until(() => f.messages.length === 2)
+  assert.equal(f.messages[0].args.pid, process.pid)
+  assert.equal(f.messages[1].args.pid, process.pid)
+  assert.equal(f.messages[1].args.activity.name, 'VALORANT with Eclipse')
   f.connection.publish(null, '1534714200813863136')
-  await until(() => f.messages.length === 4)
-  assert.equal(f.messages[3].args.pid, 54321)
-  assert.equal(f.messages[3].args.activity, undefined)
+  await until(() => f.messages.length === 3)
+  assert.equal(f.messages[2].args.pid, process.pid)
+  assert.equal(f.messages[2].args.activity, undefined)
 })
 
 test('Discord rejecting optional artwork falls back to readable game presence without reconnect loops', async t => {

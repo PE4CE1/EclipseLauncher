@@ -1,4 +1,6 @@
 import { clipKeptRanges, type ClipRange } from '../src/services/clipEdits'
+import { CLIP_OUTRO_DURATION } from '../src/services/clipBranding'
+import { clipBrandingFilters, type ClipBrandingFiles } from './clipBrandingFilters'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -238,16 +240,21 @@ export async function extractWaveform(ffmpeg: string, file: string, duration: nu
 export async function exportEditedClip(ffmpeg: string, source: string, output: string, options: {
   start: number; end?: number; cuts?: ClipRange[]; output?: 'source' | 'portrait' | 'square'; cropX?: number; maxBytes?: number
   encoder?: string | (() => Promise<string>)
+  branding?: ClipBrandingFiles
   gameFile?: string; micFile?: string; discordFile?: string; desktopFile?: string; separate: boolean; gameVolume: number; micVolume: number; discordVolume?: number; desktopVolume?: number
 }): Promise<void> {
   const facts = await inspectMedia(ffmpeg, source)
   const start = Math.max(0, options.start), end = Math.min(facts.duration, options.end ?? facts.duration)
   const ranges = clipKeptRanges({ start, end, cuts: options.cuts })
-  const duration = ranges.reduce((sum, range) => sum + range.end - range.start, 0)
-  if (!facts.hasVideo || duration < .02 || start >= facts.duration || ranges.length > 101 || ranges.some(range => range.end > facts.duration + .02 || range.end <= range.start)) throw new Error('Invalid clip selection')
+  const contentDuration = ranges.reduce((sum, range) => sum + range.end - range.start, 0)
+  if (!facts.hasVideo || contentDuration < .02 || start >= facts.duration || ranges.length > 101 || ranges.some(range => range.end > facts.duration + .02 || range.end <= range.start)) throw new Error('Invalid clip selection')
   const webm = output.toLowerCase().endsWith('.webm'), mp4 = output.toLowerCase().endsWith('.mp4')
-  const limited = options.maxBytes !== undefined
-  if (limited && (!Number.isSafeInteger(options.maxBytes) || options.maxBytes! < 1_000_000 || options.maxBytes! > 100_000_000)) throw new Error('Invalid export size limit')
+  if (options.maxBytes !== undefined && (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 1_000_000 || options.maxBytes > 100_000_000)) throw new Error('Invalid export size limit')
+  const branded = !!(options.branding?.watermark || options.branding?.outro)
+  const outroDuration = options.branding?.outro ? CLIP_OUTRO_DURATION : 0
+  const duration = contentDuration + outroDuration
+  const maxBytes = branded ? Math.min(facts.fileSize, options.maxBytes ?? Infinity) : options.maxBytes
+  const limited = maxBytes !== undefined
   const tracks = options.separate
     ? [{ file: options.gameFile, volume: options.gameVolume }, { file: options.micFile, volume: options.micVolume }, { file: options.discordFile, volume: options.discordVolume ?? (options.desktopFile ? 0 : 1) }, { file: options.desktopFile, volume: options.desktopVolume ?? 1 }]
     : [{ file: facts.hasAudio ? source : undefined, volume: options.gameVolume }]
@@ -259,34 +266,29 @@ export async function exportEditedClip(ffmpeg: string, source: string, output: s
     : options.gameVolume === 1
   const sameContainer = mp4 && source.toLowerCase().endsWith('.mp4') && facts.videoCodec === 'h264' && (!facts.hasAudio || facts.audioCodec === 'aac')
     || webm && source.toLowerCase().endsWith('.webm') && ['vp8','vp9','av1'].includes(facts.videoCodec) && (!facts.hasAudio || ['opus','vorbis'].includes(facts.audioCodec||''))
-  if (limited && sameContainer
+  if (limited && !branded && sameContainer
     && start === 0 && end === facts.duration && ranges.length === 1 && (!options.output || options.output === 'source')
-    && unchangedMix && facts.fileSize <= options.maxBytes!) {
+    && unchangedMix && facts.fileSize <= maxBytes!) {
     await fs.promises.copyFile(source, output)
     return
-  }
-  const inputs = ['-y','-i',source], audioInputs: { index: number; volume: number }[] = []
-  let inputIndex = 1
-  for (const track of tracks) {
-    if (!track.file) continue
-    const index = track.file === source ? 0 : inputIndex++
-    if (index) inputs.push('-i', track.file)
-    audioInputs.push({ index, volume: track.volume })
   }
   const shape = options.output || 'source', ratio = shape === 'portrait' ? 9/16 : shape === 'square' ? 1 : facts.width/facts.height
   const cropWidth = Math.floor(Math.min(facts.width, facts.height*ratio)/2)*2
   const cropHeight = Math.floor(Math.min(facts.height, facts.width/ratio)/2)*2
-  const audioRate = 192_000
-  const targetBytes = limited ? Math.floor(options.maxBytes! * .992) : 0
-  const containerReserve = limited ? Math.ceil(options.maxBytes! * .001) + 8192 : 0
-  let videoRate = limited ? Math.floor((targetBytes - containerReserve) * 8 / duration - (audioInputs.length ? audioRate : 0)) : 0
-  if (limited && videoRate < 60_000) throw new Error('This selection is too long for the size limit. Shorten the clip.')
+  const targetBytes = limited ? Math.floor(maxBytes! * .992) : 0
+  const containerReserve = limited ? Math.ceil(maxBytes! * .001) + (branded ? Math.min(8192, Math.floor(maxBytes! * .08)) : 8192) : 0
+  const totalRate = Math.floor((targetBytes - containerReserve) * 8 / duration)
+  const audioRate = branded ? Math.max(16_000, Math.min(192_000, Math.floor(totalRate * .24 / 1000) * 1000)) : 192_000
+  const minimumVideoRate = branded ? 12_000 : 60_000
+  let videoRate = limited ? totalRate - (tracks.some(track => track.file) ? audioRate : 0) : 0
+  if (limited && videoRate < minimumVideoRate) throw new Error('This selection is too long for the size limit. Shorten the clip.')
   const maximum = shape === 'portrait' ? 1920 : 1080
   const factor = Math.min(1, maximum / cropHeight, (shape === 'portrait' ? 1080 : 3840) / cropWidth)
   // Do not reduce the resolution of an already-small recording, including
   // when it needs a frame-accurate trim. Unchanged MP4s were copied above.
   let [width,height]:[number,number] = limited
-    ? facts.fileSize<=options.maxBytes! ? [cropWidth,cropHeight] : fitUploadDimensions(cropWidth,cropHeight,videoRate,Math.max(facts.fps,facts.averageFps))
+    ? facts.fileSize <= maxBytes! && (!branded || videoRate >= facts.bitrate * .4)
+      ? [cropWidth,cropHeight] : fitUploadDimensions(cropWidth,cropHeight,videoRate,Math.max(facts.fps,facts.averageFps))
     : [Math.max(2,Math.floor(cropWidth*factor/2)*2),Math.max(2,Math.floor(cropHeight*factor/2)*2)]
   const cropX = Math.round((facts.width-cropWidth)*Math.max(0,Math.min(1,options.cropX ?? .5))/2)*2
   let encoder:string|undefined
@@ -294,7 +296,7 @@ export async function exportEditedClip(ffmpeg: string, source: string, output: s
     const value=limited&&!webm&&options.encoder?typeof options.encoder==='function'?await options.encoder():options.encoder:'libx264'
     return ['libx264','h264_nvenc','h264_amf','h264_qsv'].includes(value)?value:'libx264'
   }
-  if(limited&&!webm&&facts.fileSize>options.maxBytes!&&duration>=5){
+  if(limited&&!webm&&facts.fileSize>maxBytes!&&duration>=5){
     const fullFactor=Math.min(1,1920/cropWidth,1080/cropHeight)
     const full:[number,number]=[Math.max(2,Math.floor(cropWidth*fullFactor/2)*2),Math.max(2,Math.floor(cropHeight*fullFactor/2)*2)]
     if(width!==full[0]||height!==full[1]){
@@ -302,8 +304,18 @@ export async function exportEditedClip(ffmpeg: string, source: string, output: s
       if(encoder!=='libx264')[width,height]=await chooseUploadDimensions({source,cropWidth,cropHeight,cropX,fps:Math.max(facts.fps,facts.averageFps,24),rate:videoRate,encoder,ranges,full,suggested:[width,height]},(args,timeout)=>run(ffmpeg,args,timeout))
     }
   }
-  const transformed = ranges.length !== 1 || start > .001 || end < facts.duration-.02 || shape !== 'source' || limited
-  const filters: string[] = [], audioLabels: string[] = []
+  const transformed = branded || ranges.length !== 1 || start > .001 || end < facts.duration-.02 || shape !== 'source' || limited
+  const brand = clipBrandingFilters(options.branding, width, height, Math.max(24, Math.min(120, Math.round(facts.fps || facts.averageFps || 30))), contentDuration)
+  const videoInputs = ['-y','-i',source,...brand.inputs]
+  const inputs = [...videoInputs], audioInputs: { index: number; volume: number }[] = []
+  let inputIndex = 1 + brand.inputs.length / 2
+  for (const track of tracks) {
+    if (!track.file) continue
+    const index = track.file === source ? 0 : inputIndex++
+    if (index) inputs.push('-i', track.file)
+    audioInputs.push({ index, volume: track.volume })
+  }
+  const videoFilters: string[] = [], audioFilters: string[] = [], audioLabels: string[] = []
   if (transformed) {
     const select = ranges.map(range => `gte(t,${range.start})*lt(t,${range.end})`).join('+')
     let cursor = start, removed = ''
@@ -315,32 +327,33 @@ export async function exportEditedClip(ffmpeg: string, source: string, output: s
     // independently rounded video-segment lengths against sample-accurate audio.
     // A stalled capture may have no frame at the cut's exact start. Show the
     // first retained frame at zero; keep later timestamps and audio unchanged.
-    filters.push(`[0:v:0]trim=start=${start}:end=${end},select='${select}',setpts='if(eq(N,0),0,PTS-${start}/TB${removed})',crop=${cropWidth}:${cropHeight}:${cropX}:(ih-oh)/2,scale=${width}:${height},setsar=1[video]`)
+    videoFilters.push(`[0:v:0]trim=start=${start}:end=${end},select='${select}',setpts='if(eq(N,0),0,PTS-${start}/TB${removed})',crop=${cropWidth}:${cropHeight}:${cropX}:(ih-oh)/2,scale=${width}:${height},setsar=1[picture]`,
+      ...brand.filters)
   }
   for (const [i, range] of ranges.entries()) {
     const mix: string[] = []
     for (const [j, track] of audioInputs.entries()) {
       const label = 'a'+i+'_'+j
-      filters.push('['+track.index+':a:0]atrim=start='+range.start+':end='+range.end+',asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume='+track.volume+',apad,atrim=duration='+(range.end-range.start)+'['+label+']')
+      audioFilters.push('['+track.index+':a:0]atrim=start='+range.start+':end='+range.end+',asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume='+track.volume+',apad,atrim=duration='+(range.end-range.start)+'['+label+']')
       mix.push('['+label+']')
     }
     if(mix.length) {
-      filters.push(mix.join('')+(mix.length>1?'amix=inputs='+mix.length+':duration=longest:normalize=0,alimiter=limit=.98:level=0:latency=1':'anull')+'[m'+i+']')
+      audioFilters.push(mix.join('')+(mix.length>1?'amix=inputs='+mix.length+':duration=longest:normalize=0,alimiter=limit=.98:level=0:latency=1':'anull')+'[m'+i+']')
       audioLabels.push('[m'+i+']')
     }
   }
-  if(audioLabels.length) filters.push(audioLabels.join('')+(ranges.length>1?'concat=n='+ranges.length+':v=0:a=1':'anull')+'[audio]')
-  const base = [...inputs,...(filters.length?['-filter_complex',filters.join(';')]:[]),'-map',transformed?'[video]':'0:v:0',...(audioLabels.length?['-map','[audio]']:[])]
-  if (limited && mp4 && facts.videoCodec === 'h264' && ranges.length === 1 && start === 0 && end === facts.duration && shape === 'source'
-    && facts.fileSize <= options.maxBytes!) {
+  if(audioLabels.length) audioFilters.push(audioLabels.join('')+(ranges.length>1?'concat=n='+ranges.length+':v=0:a=1':'anull')+(outroDuration ? `,apad=pad_dur=${outroDuration}` : '')+'[audio]')
+  const filters = [...videoFilters, ...audioFilters], videoMap = transformed ? `[${brand.video}]` : '0:v:0'
+  const base = [...inputs,...(filters.length?['-filter_complex',filters.join(';')]:[]),'-map',videoMap,...(audioLabels.length?['-map','[audio]']:[])]
+  if (limited && !branded && mp4 && facts.videoCodec === 'h264' && ranges.length === 1 && start === 0 && end === facts.duration && shape === 'source'
+    && facts.fileSize <= maxBytes!) {
     // Already-small compatible clips keep their original video bytes. Audio
     // edits still use the same mix; copying must never bypass a muted track.
-    const audioFilters = filters.slice(1)
     await run(ffmpeg, [...inputs,...(audioFilters.length ? ['-filter_complex',audioFilters.join(';')] : []),
       '-map','0:v:0',...(audioLabels.length ? ['-map','[audio]'] : []),'-c:v','copy','-c:a','aac','-b:a','192k',
       '-t',String(duration),'-movflags','+faststart',output])
     const result = await inspectMedia(ffmpeg, output)
-    if (result.hasVideo && result.frames === facts.frames && Math.abs(result.duration-duration) <= .02 && result.fileSize <= options.maxBytes!) return
+    if (result.hasVideo && result.frames === facts.frames && Math.abs(result.duration-duration) <= .02 && result.fileSize <= maxBytes!) return
   }
   let passDirectory: string | undefined
   encoder ??= await resolveEncoder()
@@ -355,7 +368,7 @@ export async function exportEditedClip(ffmpeg: string, source: string, output: s
         if (!passDirectory) {
           passDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'eclipse-clip-pass-'))
           const log = path.join(passDirectory, 'video')
-          await run(ffmpeg, ['-y','-i',source,'-filter_complex',filters[0],'-map','[video]',
+          await run(ffmpeg, [...videoInputs,'-filter_complex',videoFilters.join(';'),'-map',videoMap,
             '-c:v','libx264','-preset','fast','-threads',threads,'-b:v',String(videoRate),
             '-pix_fmt','yuv420p','-fps_mode','vfr','-pass','1','-passlogfile',log,
             '-an','-t',String(duration),'-f','null','-'])
@@ -369,7 +382,7 @@ export async function exportEditedClip(ffmpeg: string, source: string, output: s
           : ['-c:v','libx264','-preset',limited ? 'fast' : 'veryfast','-threads',threads,
             ...(twoPass ? ['-b:v',String(videoRate),...pass] : ['-crf',limited ? '18' : '20'])]
       try {
-        await run(ffmpeg,[...base,...encoding,...(transformed?['-pix_fmt','yuv420p','-fps_mode','vfr']:[]),'-c:a',webm?'libopus':'aac','-b:a','192k','-t',String(duration),...(mp4?['-movflags','+faststart']:[]),output])
+        await run(ffmpeg,[...base,...encoding,...(transformed?['-pix_fmt','yuv420p','-fps_mode','vfr']:[]),'-c:a',webm?'libopus':'aac','-b:a',String(audioRate),'-t',String(duration),...(mp4?['-movflags','+faststart']:[]),output])
       } catch (error) {
         if (encoder === 'libx264' || webm || /ENOSPC|no space|not enough space|permission denied|access (?:is )?denied/i.test(String(error))) throw error
         console.warn('[Clips] GPU export unavailable; retrying the same edit with CPU encoding')
@@ -377,11 +390,11 @@ export async function exportEditedClip(ffmpeg: string, source: string, output: s
       }
       const result = await inspectMedia(ffmpeg,output)
       if (!result.hasVideo || Math.abs(result.duration-duration)>Math.max(.2,duration*.02) || transformed&&(result.width!==width||result.height!==height)) throw new Error('Exported clip failed media validation')
-      if (!limited || result.fileSize <= options.maxBytes!) return
+      if (!limited || result.fileSize <= maxBytes!) return
       if (twoPass || webm || encoder !== 'libx264') {
         const measuredAudioBytes = audioLabels.length ? audioRate * duration / 8 : 0
         videoRate = Math.floor(videoRate * (targetBytes - measuredAudioBytes) / Math.max(1, result.fileSize - measuredAudioBytes) * .995)
-        if (videoRate < 60_000) break
+        if (videoRate < minimumVideoRate) break
       }
       twoPass = !webm && encoder === 'libx264'
     }

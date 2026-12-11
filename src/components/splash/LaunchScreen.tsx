@@ -2,6 +2,9 @@ import { useTranslation } from '../../hooks/useTranslation'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { LAUNCH_EXIT_MS } from './launchLifecycle'
 import { APP_INTRO_VERSION } from '../../services/appVersion'
+import { useThemeStore } from '../../store/themeStore'
+import { normalizeBuiltinTheme } from '../../types/theme'
+import { StartupUpdateNotice } from '../updates/AppUpdateStatus'
 import './launch-screen.css'
 
 const launchStyle = { '--launch-exit-duration': `${LAUNCH_EXIT_MS}ms` } as CSSProperties
@@ -60,6 +63,7 @@ function WindowControls() {
 
 export function LaunchScreen({ message, children, className = '', showLoader = true, closing = false }: LaunchScreenProps) {
   const { t } = useTranslation()
+  const palette = useThemeStore(state => normalizeBuiltinTheme(state.builtinTheme))
   const root = useRef<HTMLElement>(null)
   const paused = useRef(new Set<Animation>())
   const [hidden, setHidden] = useState(() => document.hidden)
@@ -90,9 +94,17 @@ export function LaunchScreen({ message, children, className = '', showLoader = t
     }
   }, [hidden])
   return (
-    <section ref={root} className={`launch-screen ${className}`} style={launchStyle} data-closing={closing || undefined} data-paused={hidden || undefined} aria-label={t('uiLauncherLoading')}>
+    <section ref={root} className={`launch-screen ${className}`} style={launchStyle}
+      data-eclipse-palette={palette === 'orange' ? undefined : palette}
+      data-closing={closing || undefined} data-paused={hidden || undefined} aria-label={t('uiLauncherLoading')}>
       <Atmosphere />
-      <header className="launch-screen__header"><span className="launch-screen__edition">ECLIPSE <span>·</span> {APP_INTRO_VERSION}</span><WindowControls /></header>
+      <header className="launch-screen__header">
+        <div className="launch-screen__branding">
+          <span className="launch-screen__edition">ECLIPSE <span>·</span> {APP_INTRO_VERSION}</span>
+          <StartupUpdateNotice />
+        </div>
+        <WindowControls />
+      </header>
       <div className="launch-screen__center launch-screen__center--interactive">
         <div className="launch-wordmark" aria-label="Eclipse Launcher">
           <h1>ECLIPSE</h1>

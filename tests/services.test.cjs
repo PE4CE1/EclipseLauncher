@@ -134,18 +134,6 @@ test('concurrent controller battery callers share a native query', async () => {
   assert.equal(queries, 1)
 })
 
-test('updater only accepts executable assets from the Eclipse GitHub releases', () => {
-  const service = loadTs({ './ipcSecurity': guard, 'electron-updater': {}, electron: {} })('electron/updaterService.ts')
-  assert.equal(service.isTrustedUpdateUrl('https://github.com/PE4CE1/EclipseLauncher/releases/download/v1.3.3/Eclipse.Launcher.Setup.1.3.3.exe'), true)
-  for (const url of [
-    'http://github.com/PE4CE1/EclipseLauncher/releases/latest/download/setup.exe',
-    'https://github.com/attacker/repo/releases/latest/download/setup.exe',
-    'https://github.com.evil.test/PE4CE1/EclipseLauncher/releases/latest/download/setup.exe',
-    'https://github.com/PE4CE1/EclipseLauncher/releases/latest',
-    'file:///C:/setup.exe', null,
-  ]) assert.equal(service.isTrustedUpdateUrl(url), false)
-})
-
 test('installer downloads handle relative redirects, flush the full file, and preserve old files after failure', async t => {
   const directory = fs.mkdtempSync(path.join(__dirname, 'service-download-'))
   const body = Buffer.alloc(1024 * 1024, 7)

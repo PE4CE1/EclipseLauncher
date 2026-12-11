@@ -9,6 +9,8 @@ export interface NonSteamGame {
   storeUrl: string
   poster: string
   hero: string
+  icon?: string
+  freeToPlay?: boolean
   description: { en: string; de: string }
 }
 
@@ -38,6 +40,17 @@ export const NON_STEAM_GAMES: readonly NonSteamGame[] = [
     poster: `${riotArt}565197caf987af4e4da307df6e2b235a28714736-837x469.jpg?w=600&h=900&fit=crop&fm=webp`,
     hero: `${riotArt}565197caf987af4e4da307df6e2b235a28714736-837x469.jpg?w=1200&fm=webp`,
     description: { en: 'Team up with friends in a competitive strategy game from Riot Games.', de: 'Spiele mit deinen Freunden im kompetitiven Strategiespiel von Riot Games.' },
+  },
+  {
+    id: 'minecraft', name: 'Minecraft',
+    aliases: ['minecraft: java edition', 'minecraft java edition', 'minecraft: bedrock edition', 'minecraft bedrock edition', 'minecraft for windows', 'minecraft: java & bedrock edition'],
+    processes: ['minecraft.windows.exe'],
+    publisher: 'Mojang Studios', storeUrl: 'https://www.minecraft.net/en-us/store/minecraft-java-bedrock-edition-pc',
+    poster: 'https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/Hero-Image_Vanilla_Standard_1200x675.jpg',
+    hero: 'https://www.minecraft.net/content/dam/minecraftnet/games/minecraft/key-art/Hero-Image_Vanilla_Standard_1200x675.jpg',
+    icon: 'https://www.minecraft.net/etc.clientlibs/minecraftnet/clientlibs/clientlib-site/resources/android-icon-192x192.png',
+    freeToPlay: false,
+    description: { en: 'Build, explore and survive in Minecraft Java or Bedrock Edition.', de: 'Baue, erkunde und überlebe in der Java- oder Bedrock-Edition von Minecraft.' },
   },
 ]
 

@@ -2,19 +2,28 @@ const {app,BrowserWindow,session,ipcMain,protocol,net}=require('electron')
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
 const root=path.resolve(__dirname,'..'),output=path.join(root,'.cache/profile'),wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 app.setPath('userData',process.env.ECLIPSE_SMOKE_TEMP);app.setPath('sessionData',process.env.ECLIPSE_SMOKE_TEMP)
-let window,failSave=false,steamFixture=false;const writes=[],errors=[],links=[],steamReads=[]
+let window,failSave=false,steamFixture=false;const writes=[],errors=[],links=[],steamReads=[],copied=[]
+const firstSteamProfile='https://steamcommunity.com/profiles/76561198000000000'
+let activeSteamProfile=firstSteamProfile
+let steamAvatarFixture
 app.whenReady().then(async()=>{
   fs.mkdirSync(output,{recursive:true})
   ipcMain.on('account:get-identity-sync',event=>event.returnValue=null)
   ipcMain.handle('sources:get-all-cached',()=>[])
   ipcMain.handle('account:save-identity',()=>({success:true}))
+  ipcMain.handle('steam-profile:detect',()=>activeSteamProfile)
   const {prefetchSteamImage}=require('./download-loader.cjs')({electron:{net}})('electron/artworkPrefetch.ts')
   ipcMain.handle('artwork:prefetch',(_event,request)=>prefetchSteamImage(request.url))
   ipcMain.handle('settings:set',(_event,patch)=>{if(failSave)return{success:false};writes.push(patch);return{success:true}})
+  ipcMain.handle('clipboard:write-text',(_event,value)=>{copied.push(value);return{success:true}})
   const frameUrl='https://shared.fastly.steamstatic.com/community_assets/images/items/570/c6a479fae8979bc9c1a02378e488e3ce06b52cb1.png'
   const staticFrame='https://shared.fastly.steamstatic.com/community_assets/images/items/570/cbd274867889e08f71c57e42004e2369a991463d.png'
-  ipcMain.handle('util:fetch',(_event,url)=>{
+  ipcMain.handle('util:fetch',(_event,url,headers)=>{
     steamReads.push(url)
+    if (steamAvatarFixture && url.includes('xml=1')) {
+      assert.equal(headers?.['Cache-Control'],'no-cache')
+      return `<profile><steamID64>${steamAvatarFixture.id}</steamID64><avatarFull>${steamAvatarFixture.avatar}</avatarFull></profile>`
+    }
     if(!steamFixture)return null
     if(url.includes('games/'))return'<profile><games/></profile>'
     if(url.includes('badges/'))return'<html></html>'
@@ -27,7 +36,7 @@ app.whenReady().then(async()=>{
   // Only fixture portraits are generated; Steam's own artwork can load without profile/account requests.
   protocol.handle('https',async request=>{
     const url=new URL(request.url)
-    if(/steamstatic\.com$/.test(url.hostname)){
+    if(/steamstatic\.com$/.test(url.hostname) && url.hostname !== 'avatars.akamai.steamstatic.com'){
       try {return await net.fetch(request.url,{bypassCustomProtocolHandlers:true,signal:AbortSignal.timeout(6000)})} catch{}
     }
     if(url.hostname!=='fixture.eclipse'&&!/steamstatic\.com$/.test(url.hostname))return new Response('',{status:404})
@@ -50,6 +59,140 @@ app.whenReady().then(async()=>{
   const capture=async name=>{for(let i=0;i<3;i++){window.webContents.invalidate();await window.webContents.capturePage();await wait(80)}fs.writeFileSync(path.join(output,name),(await window.webContents.capturePage()).toPNG())}
   await window.loadFile(path.join(root,'.cache/profile/fixture/tests/profile-fixture.html'))
   await until('!!document.querySelector(".profile-name h1")')
+  if (process.env.ECLIPSE_PROFILE_STEAM_AVATAR) {
+    const id=firstSteamProfile.split('/').pop()
+    const first='https://avatars.akamai.steamstatic.com/'+'a'.repeat(40)+'_full.jpg'
+    const second='https://avatars.akamai.steamstatic.com/'+'b'.repeat(40)+'_full.jpg'
+    const custom='https://fixture.eclipse/custom.png'
+    const avatar=()=>evaluate('document.querySelector(".profile-page .profile-avatar-image")?.src || null')
+    const focus=()=>evaluate('window.dispatchEvent(new Event("focus")); true')
+    const hasAvatar=url=>until(`document.querySelector(".profile-page .profile-avatar-image")?.src === ${JSON.stringify(url)}`)
+    steamAvatarFixture={id,avatar:first}
+    await evaluate('window.__profileFixture.settings({avatarUrl:""});window.__profileFixture.sidebar(true);true')
+    await hasAvatar(first)
+    await until(`document.querySelector('.sidebar-profile .profile-avatar-image, .profile-avatar[data-size="sidebar"] .profile-avatar-image')?.src === ${JSON.stringify(first)}`)
+    assert.equal(steamReads.length,1)
+    await until('document.querySelector(".profile-page .profile-avatar-image")?.naturalWidth > 0')
+    steamAvatarFixture.avatar=second
+    await focus()
+    await hasAvatar(second)
+    await until(`document.querySelector('.profile-avatar[data-size="sidebar"] .profile-avatar-image')?.src === ${JSON.stringify(second)}`)
+    assert.equal(steamReads.length,2)
+    assert.deepEqual(writes.map(patch=>patch.avatarUrl).filter(Boolean),[first,second])
+
+    await focus()
+    assert.equal(await avatar(),second)
+    steamAvatarFixture={id:'76561198000000001',avatar:first}
+    await wait(50)
+    await focus()
+    await wait(120)
+    assert.equal(await avatar(),second)
+    assert.deepEqual(writes.map(patch=>patch.avatarUrl).filter(Boolean),[first,second])
+
+    await evaluate(`window.__profileFixture.settings({avatarUrl:${JSON.stringify(custom)}});true`)
+    await hasAvatar(custom)
+    const readsBefore=steamReads.length
+    await focus()
+    await wait(120)
+    assert.equal(await avatar(),custom)
+    assert.equal(steamReads.length,readsBefore)
+    assert.deepEqual(errors,[])
+    console.log('Steam avatar follows the detected account, updates across the profile and sidebar on focus, and preserves custom images')
+    window.destroy(); app.exit(0); return
+  }
+  if (process.env.ECLIPSE_PROFILE_STEAM_LINK) {
+    await until('!!document.querySelector(".profile-steam-link")')
+    assert.equal(await evaluate('document.querySelector(".profile-steam-link").href'), firstSteamProfile)
+    activeSteamProfile=null
+    await evaluate('window.__profileFixture.settings({ steamProfileUrl: "https://steamcommunity.com/id/someone-else" }); window.dispatchEvent(new Event("focus")); true')
+    await until('!document.querySelector(".profile-steam-link")')
+    await evaluate('[...document.querySelectorAll(".profile-name button")].find(button => button.textContent === "Steam-Profillink").click(); true')
+    await until('!!document.querySelector("[data-local-steam-profile]")')
+    assert.equal(await evaluate('document.querySelector("[data-local-steam-profile] :is(input, button, a)")'), null)
+    activeSteamProfile='https://steamcommunity.com/profiles/76561198000000001'
+    await evaluate('window.dispatchEvent(new Event("focus")); true')
+    await until(`document.querySelector('[data-local-steam-profile] a')?.href === ${JSON.stringify(activeSteamProfile)}`)
+    assert.equal(await evaluate('document.querySelector(".profile-steam-link").href'), activeSteamProfile)
+    assert(!writes.some(patch => JSON.stringify(patch).includes('steamcommunity.com')))
+    assert.deepEqual(steamReads, [])
+    assert.deepEqual(errors, [])
+    console.log('Local Steam link appears at startup, clears after logout, and follows the active account without a profile write')
+    window.destroy(); app.exit(0); return
+  }
+  if (process.env.ECLIPSE_PROFILE_PRIVACY_AUDIO) {
+    assert.match(await evaluate('document.querySelector(".profile-name .profile-copy").textContent'), /ECL-TEST1/)
+    await click(".profile-code-visibility")
+    assert.equal(await evaluate('document.querySelector(".profile-code-visibility").getAttribute("aria-pressed")'), 'true')
+    assert.equal(await evaluate('getComputedStyle(document.querySelector(".profile-copy [data-obscured]")).filter'), 'blur(4px)')
+    assert.doesNotMatch(await evaluate('document.querySelector(".profile-friend-code").textContent'), /ECL-TEST1/)
+    assert(writes.some(patch => patch.profileBlurFriendCode === true && !Object.hasOwn(patch, 'profileShowFriendCode')))
+    await click(".profile-friend-code .profile-copy")
+    assert.deepEqual(copied, ["ECL-TEST1"])
+    await click(".profile-code-visibility")
+    assert.match(await evaluate('document.querySelector(".profile-friend-code").textContent'), /ECL-TEST1/)
+    await click(".profile-actions .profile-button-primary")
+    await until('!!document.querySelector(".profile-editor-save")')
+    await evaluate('[...document.querySelectorAll(".profile-checkbox")].find(label => label.textContent.includes("Freundescode für andere im Profil anzeigen")).click(); true')
+    await click(".profile-editor-save")
+    await until('!document.querySelector("[role=dialog]")')
+    assert.match(await evaluate('document.querySelector(".profile-friend-code").textContent'), /ECL-TEST1/)
+    assert.equal(await evaluate('window.__profileFixture.state().settings.friendCode'), "ECL-TEST1")
+    assert(writes.some(patch => patch.profileShowFriendCode === false))
+    await evaluate('window.__profileFixture.friend("private-friend"); true')
+    await until('window.__profileFixture.social.waiting.has("private-friend")')
+    await evaluate('window.__profileFixture.social.resolve("private-friend", { username: "Private Friend", friendCode: "ECL-HIDDEN", showFriendCode: false }); true')
+    await until('document.querySelector(".profile-name h1")?.textContent === "Private Friend"')
+    assert.equal(await evaluate('document.querySelector(".profile-name .profile-copy") === null'), true)
+    window.webContents.setAudioMuted(true)
+    await evaluate([
+      "window.__playedCues = []",
+      "const browserPlay = HTMLMediaElement.prototype.play",
+      "HTMLMediaElement.prototype.play = function () {",
+      "  this.addEventListener('playing', () => window.__playedCues.push({ src: this.currentSrc, duration: this.duration, volume: this.volume }), { once: true })",
+      "  return browserPlay.call(this)",
+      "}",
+      "window.__profileFixture.settings({ desktopNotifications: true, soundEffects: true, notificationVolume: 65 })",
+      "window.__profileFixture.chat(true)",
+      "true",
+    ].join("\n"))
+    await until('!!document.querySelector("[data-chat-notification-preview]")')
+    await input("#chat-notification-volume", "30")
+    await until('window.__profileFixture.state().settings.chatNotificationVolume === 30')
+    assert(writes.some(patch => patch.chatNotificationVolume === 30))
+    await click("[data-chat-notification-preview]")
+    await until('!!document.querySelector("[data-message][data-preview]") && window.__playedCues.length === 1')
+    assert.equal(await evaluate('document.querySelector("[data-toast-reply], [data-toast-mute]") === null'), true)
+    const [cue] = await evaluate("window.__playedCues")
+    assert.match(cue.src, /me-too-.*\.ogg$/)
+    assert(cue.duration > 1 && cue.duration < 2)
+    assert.equal(cue.volume, 0.3)
+    await evaluate('window.__profileFixture.notify({ body: "General notification" }); true')
+    await until("window.__playedCues.length === 2")
+    const generalCue = await evaluate("window.__playedCues.at(-1)")
+    assert.match(generalCue.src, /just-maybe-.*\.ogg$/)
+    assert(generalCue.duration > 1 && generalCue.duration <= 2.1)
+    assert.equal(generalCue.volume, 0.65)
+    for (const [preset, file] of [["birch_tap", "message-pop"], ["eclipse_calm", "soft-message"], ["cosmic_shimmer", "glass-chime"], ["soft_velvet", "soft-bell"]]) {
+      const count = await evaluate("window.__playedCues.length")
+      await evaluate("window.__profileFixture.settings({ chatNotificationPreset: " + JSON.stringify(preset) + " }); true")
+      await click("[data-chat-sound-preview]")
+      await until("window.__playedCues.length === " + (count + 1))
+      const played = await evaluate("window.__playedCues.at(-1)")
+      assert.match(played.src, new RegExp("/" + file + "-[^/]+\\.wav$"))
+      assert(played.duration > 0.5 && played.duration < 1)
+      assert.equal(played.volume, 0.3)
+    }
+    await input("#chat-notification-volume", "0")
+    await until('document.querySelector("[data-chat-sound-preview]").disabled')
+    await click("[data-chat-notification-preview]")
+    await until('!!document.querySelector("[data-message][data-preview]")')
+    assert.equal(await evaluate("window.__playedCues.length"), 6)
+    assert.deepEqual(errors, [])
+    console.log("Verified local friend-code blur, copying, and persisted notification volume in Electron")
+    window.destroy()
+    app.exit(0)
+    return
+  }
   await wait(1800)
   assert.equal(await evaluate('document.querySelector(".profile-name h1").textContent'),'SERGEANTPEACE(GER)')
   assert.equal(await evaluate('document.querySelectorAll(".profile-featured-game").length'),3)

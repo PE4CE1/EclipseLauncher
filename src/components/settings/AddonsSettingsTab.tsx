@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { motion } from 'framer-motion'
-import { Boxes, Key, ExternalLink } from 'lucide-react'
+import { Boxes, Key, ExternalLink, Map } from 'lucide-react'
 import { useTranslation } from '../../hooks/useTranslation'
 import { useGameStore } from '../../store/gameStore'
 import { openKeyforsteamHome } from '../../services/keyforsteamService'
+import { persistAppSettings } from '../../services/settingsPersistence'
+
+const WandMapsDialog = lazy(() => import('../shared/WandMapsDialog').then(module => ({ default: module.WandMapsDialog })))
 
 export function AddonsSettingsTab() {
   const { language } = useTranslation()
@@ -11,6 +14,8 @@ export function AddonsSettingsTab() {
 
   const { settings, updateSettings } = useGameStore()
   const isKeyforsteamActive = settings.keyforsteamEnabled !== false
+  const isWandMapsActive = settings.wandMapsEnabled !== false
+  const [showMaps, setShowMaps] = useState(false)
 
   const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
@@ -131,6 +136,31 @@ export function AddonsSettingsTab() {
           </button>
         </div>
       </div>
+      <section className="settings-glass-card rounded-2xl border border-white/[0.08] p-5" aria-labelledby="wand-maps-setting">
+        <div className="flex items-center gap-3.5">
+          <span className={`grid size-10 shrink-0 place-items-center rounded-xl border border-white/[0.08] bg-white/[0.05] ${isWandMapsActive ? 'text-[var(--eclipse-accent)]' : 'text-white/45'}`} aria-hidden="true"><Map size={19} /></span>
+          <div className="min-w-0 flex-1">
+            <h2 id="wand-maps-setting" className="text-sm font-semibold text-white">Wand Maps</h2>
+            <p id="wand-maps-setting-description" className="mt-1 text-xs leading-relaxed text-white/50">
+              {isDe ? 'Zeigt interaktive Karten in der Vorschau unterstützter Spiele.' : 'Shows interactive maps in previews for supported games.'}
+            </p>
+          </div>
+          <label className="settings-toggle">
+            <input type="checkbox" role="switch" aria-labelledby="wand-maps-setting" aria-describedby="wand-maps-setting-description"
+              checked={isWandMapsActive} onChange={event => {
+                setShowMaps(false)
+                void persistAppSettings({ wandMapsEnabled: event.currentTarget.checked })
+              }} />
+            <span aria-hidden="true" />
+          </label>
+        </div>
+        {isWandMapsActive && <div className="mt-4 flex justify-end border-t border-white/[0.06] pt-3.5">
+          <button type="button" data-wand-catalog className="game-quick-link" onClick={() => setShowMaps(true)}>
+            {isDe ? 'Karten durchsuchen' : 'Browse maps'}
+          </button>
+        </div>}
+      </section>
+      {isWandMapsActive && showMaps && <Suspense fallback={null}><WandMapsDialog de={isDe} onClose={() => setShowMaps(false)} /></Suspense>}
     </div>
   )
 }

@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { execFileSync } = require('node:child_process')
+const { execFileSync, spawnSync } = require('node:child_process')
 const ffmpeg = require('ffmpeg-static')
 const { exportEditedClip, inspectMedia, fitUploadDimensions } = require('./download-loader.cjs')()('electron/clipMedia.ts')
 
@@ -18,6 +18,58 @@ function directory(t) {
 function generate(args) {
   execFileSync(ffmpeg, ['-nostdin','-hide_banner','-loglevel','error','-y',...args], { windowsHide: true, timeout: 120_000 })
 }
+
+test('branding keeps the original size budget, marks the selected corner and ends with a silent two-second animation', async t => {
+  const root = directory(t), source = path.join(root, 'original.mp4')
+  const logo = path.resolve(__dirname, '../public/clip-eclipse-outline.png')
+  const outro = path.resolve(__dirname, '../public/clip-outro.mp4')
+  generate(['-f','lavfi','-i','color=c=0x657883:s=640x360:r=30','-f','lavfi','-i','sine=frequency=600:sample_rate=48000',
+    '-t','3','-vf','noise=alls=18:allf=t','-c:v','libx264','-preset','veryfast','-crf','18','-c:a','aac',source])
+  const original = fs.readFileSync(source)
+  const amberPixels = (file, x, y, size) => {
+    const region = execFileSync(ffmpeg, ['-v','error','-ss','0.25','-i',file,
+      '-vf',`format=rgb24,crop=${size}:${size}:${x}:${y}`,'-frames:v','1','-f','rawvideo','-'], { windowsHide:true })
+    let count = 0
+    for (let index = 0; index < region.length; index += 3) {
+      if (region[index] > region[index+1] + 15 && region[index] > region[index+2] + 30) count++
+    }
+    return count
+  }
+  const frameHash = (file, at) => execFileSync(ffmpeg, ['-v','error','-ss',String(at),'-i',file,
+    '-an','-frames:v','1','-f','framemd5','-'], { windowsHide:true, encoding:'utf8' }).trim().match(/[\da-f]{32}$/)?.[0]
+  const outline = execFileSync(ffmpeg, ['-v','error','-i',logo,'-pix_fmt','rgba','-frames:v','1','-f','rawvideo','-'], { windowsHide:true })
+  const alpha = (x, y) => outline[(y * 192 + x) * 4 + 3]
+  assert.equal(alpha(96, 96), 0, 'Watermark has a transparent center')
+  assert.equal(alpha(0, 0), 0, 'Watermark has no tile behind the ring')
+  assert.ok(alpha(25, 96) > 160, 'The crescent itself remains visible')
+  for (const { position, withOutro, shape } of [
+    { position: 'left', withOutro: true }, { position: 'right', withOutro: false }, { shape: 'portrait', withOutro: true },
+  ]) {
+    const output = path.join(root, (position ?? shape)+'.mp4')
+    await exportEditedClip(ffmpeg, source, output, {
+      start: .25, end: 2.75, cuts: [{ start: .75, end: 1.25 }], maxBytes: withOutro ? 20_000_000 : undefined, output: shape,
+      separate: false, gameVolume: 1, micVolume: 1, branding: { watermark: position ? { file: logo, position } : undefined, outro: withOutro ? outro : undefined },
+    })
+    const facts = await inspectMedia(ffmpeg, output)
+    assert.ok(Math.abs(facts.duration - (withOutro ? 4 : 2)) < .1, `Unexpected clip duration: ${facts.duration}`)
+    assert.ok(facts.fileSize <= original.length)
+    if (position) {
+      const size = Math.ceil(Math.min(facts.width, facts.height) * .12)
+      const left = amberPixels(output, 0, facts.height - size, size)
+      const right = amberPixels(output, facts.width - size, facts.height - size, size)
+      const [marked, unmarked] = position === 'left' ? [left, right] : [right, left]
+      assert.ok(marked > unmarked + 8, `The outline must appear in the ${position} corner. Left ${left}, right ${right}`)
+    } else assert.ok(facts.width < facts.height, 'Portrait branding must keep the export in portrait format')
+    if (withOutro) {
+      const startHash = frameHash(output, 2.1), revealHash = frameHash(output, 2.75)
+      assert.ok(startHash && revealHash && startHash !== revealHash, 'The end card must contain animated frames')
+      assert.equal(facts.hasAudio, true)
+      const { stderr } = spawnSync(ffmpeg, ['-ss','2.3','-i',output,'-t','0.4','-vn','-af','volumedetect','-f','null','-'], { windowsHide:true, encoding:'utf8' })
+      assert.ok(Number(/max_volume:\s*(-?[\d.]+)/.exec(stderr)?.[1]) < -65, stderr)
+    }
+  }
+  assert.deepEqual(fs.readFileSync(source), original)
+})
 
 test('upload resolution follows the actual video budget, FPS and aspect ratio without upscaling',()=>{
   assert.deepEqual(fitUploadDimensions(1920,1080,5_100_000,60),[1920,1080])

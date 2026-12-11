@@ -94,23 +94,20 @@ module.exports = async function checkPageMotion(window, output) {
       await evaluate(`(() => {const input=document.getElementById(${JSON.stringify(id)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
     }
     const savedPath = path.join(output, 'SavedDownloads')
-    const savedProfile = 'https://steamcommunity.com/id/eclipse-autosave-test'
     await editInput('settings-download-path', savedPath)
     await ready(`document.getElementById('settings-download-path').value===${JSON.stringify(savedPath)}`)
     await evaluate(`document.getElementById('settings-tab-profile').click()`)
-    await ready(`!!document.getElementById('settings-steam-profile-url')`)
-    await editInput('settings-steam-profile-url', savedProfile)
+    await ready(`!!document.querySelector('[data-local-steam-profile]')`)
     await evaluate(`document.getElementById('nav-home').click()`)
     await ready(`!!document.querySelector('[data-view-scene="home"]')`)
     const savedSettings = await evaluate(`window.electronAPI.getSettings()`)
     assert.equal(savedSettings.downloadPath, savedPath, 'Typed download paths must reach desktop persistence without Save')
-    assert.equal(savedSettings.steamProfileUrl, savedProfile, 'Typed Steam profile URLs must reach desktop persistence without Save')
     await navigate('nav-settings', 'settings')
     await ready(`!!document.getElementById('settings-tab-general')`)
     await evaluate(`document.getElementById('settings-tab-general').click()`)
     await ready(`!!document.getElementById('settings-download-path')`)
     assert.equal(await evaluate(`document.getElementById('settings-download-path').value`), savedPath, 'Automatic settings must survive leaving and reopening Settings')
-    report.settingsAutosave = { noSaveButton: true, downloadPath: true, steamProfileUrl: true, survivesNavigation: true }
+    report.settingsAutosave = { noSaveButton: true, downloadPath: true, survivesNavigation: true }
     await evaluate(`window.__settingsCheckbox=document.querySelector('.settings-scroll input[type="checkbox"]');window.__settingsCheckbox.click()`)
     await wait(60)
     assert.equal(await evaluate(`window.__settingsCheckbox===document.querySelector('.settings-scroll input[type="checkbox"]')`), true, 'Settings updates must not remount their checkbox controls')

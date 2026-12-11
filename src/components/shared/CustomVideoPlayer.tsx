@@ -1,13 +1,15 @@
 import { useTranslation } from '../../hooks/useTranslation'
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { Play, Pause, Volume2, Volume1, VolumeX, Maximize, Minimize, Loader2, RotateCcw } from 'lucide-react'
+import { Play, Pause, Volume2, Volume1, VolumeX, Maximize, Minimize, RotateCcw } from 'lucide-react'
 import type Hls from 'hls.js'
 import {useMediaCleanup} from '../../hooks/useMediaCleanup'
+import { CoverLoading } from './CoverLoading'
 
 interface CustomVideoPlayerProps {
   src: string | string[]
   poster?: string
   suspended?: boolean
+  onUnavailable?: () => void
 }
 
 function formatTime(seconds: number) {
@@ -17,7 +19,7 @@ function formatTime(seconds: number) {
   return `${m}:${s.toString().padStart(2, '0')}`
 }
 
-export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVideoPlayerProps) {
+export function CustomVideoPlayer({ src, poster, suspended = false, onUnavailable }: CustomVideoPlayerProps) {
   const { t } = useTranslation()
   const videoRef = useRef<HTMLVideoElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -25,15 +27,17 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
   const hlsRef = useRef<Hls | null>(null)
   const wantsPlayback = useRef(true)
   const suspendedRef = useRef(suspended)
+  const unavailableRef = useRef(onUnavailable)
   const controlsTimer = useRef<ReturnType<typeof setTimeout>>()
   suspendedRef.current = suspended
+  unavailableRef.current = onUnavailable
 
   const candidateSources = [...new Set((Array.isArray(src) ? src : [src]).filter(Boolean))]
   const sourceKey = candidateSources.join('\n')
   const [sourceIdx, setSourceIdx] = useState(0)
   const currentSrc = candidateSources[sourceIdx] || ''
   
-  // Read persisted volume & mute state from localStorage
+  // Keep the preferred volume for when the viewer turns on sound.
   const [volume, setVolume] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('eclipse_video_volume')
@@ -45,13 +49,7 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
     return 0.8
   })
 
-  const [isMuted, setIsMuted] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('eclipse_video_muted')
-      return saved === 'true'
-    } catch {}
-    return false
-  })
+  const [isMuted, setIsMuted] = useState(true)
 
   const [isPlaying, setIsPlaying] = useState(true)
   const [progress, setProgress] = useState(0)
@@ -95,15 +93,26 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
 
     let disposed = false
     let ownedHls: Hls | null = null
+    let sourceFailed = false
     const failSource = () => {
-      if (disposed) return
-      if (sourceIdx < candidateSources.length - 1) setSourceIdx(previous => previous + 1)
-      else { setIsLoading(false); setHasError(true) }
+      if (disposed || sourceFailed) return
+      sourceFailed = true
+      if (sourceIdx < candidateSources.length - 1) setSourceIdx(sourceIdx + 1)
+      else {
+        setIsLoading(false)
+        setHasError(true)
+        unavailableRef.current?.()
+      }
     }
     const play = () => {
       if (!wantsPlayback.current || suspendedRef.current) return Promise.resolve()
       return video.play().catch(() => { if (!disposed) setIsPlaying(false) })
     }
+    const timeout = setTimeout(failSource, 12_000)
+    const ready = () => clearTimeout(timeout)
+    const onError = () => { if (video.error) failSource() }
+    video.addEventListener('loadeddata', ready, { once: true })
+    video.addEventListener('error', onError)
     const isHls = currentSrc.includes('.m3u8')
 
     if (!isHls || video.canPlayType('application/vnd.apple.mpegurl')) {
@@ -121,11 +130,10 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
         hls.attachMedia(video)
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (disposed) return
-          setIsLoading(false)
           void play()
         })
         hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (data.fatal) {
+          if (!disposed && data.fatal) {
             console.warn('[CustomVideoPlayer] HLS fatal error:', data.type)
             hls.destroy()
             if (hlsRef.current === hls) hlsRef.current = null
@@ -140,6 +148,9 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
 
     return () => {
       disposed = true
+      clearTimeout(timeout)
+      video.removeEventListener('loadeddata', ready)
+      video.removeEventListener('error', onError)
       ownedHls?.destroy()
       if (hlsRef.current === ownedHls) hlsRef.current = null
       video.pause()
@@ -157,13 +168,9 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
     return () => { document.removeEventListener('fullscreenchange', changed) }
   }, [])
 
-  // Initialize and apply video volume/mute
   useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.volume = volume
-      videoRef.current.muted = isMuted
-    }
-  }, [volume, isMuted])
+    if (videoRef.current) videoRef.current.volume = volume
+  }, [volume])
 
   // Cleanup on unmount
   useEffect(() => {
@@ -217,20 +224,9 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
     if (videoRef.current) {
       setDuration(videoRef.current.duration)
       videoRef.current.volume = volume
-      videoRef.current.muted = isMuted
-      setIsLoading(false)
     }
   }
 
-  const handleVideoError = useCallback(() => {
-    console.warn('[CustomVideoPlayer] Native video load error on:', currentSrc)
-    if (sourceIdx < candidateSources.length - 1) {
-      setSourceIdx(prev => prev + 1)
-    } else {
-      setIsLoading(false)
-      setHasError(true)
-    }
-  }, [currentSrc, sourceIdx, candidateSources.length])
 
   const handleProgressClick = (e: React.MouseEvent<HTMLDivElement>) => {
     e.stopPropagation()
@@ -247,10 +243,7 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
       const nextMuted = !isMuted
       videoRef.current.muted = nextMuted
       setIsMuted(nextMuted)
-      try {
-        localStorage.setItem('eclipse_video_muted', String(nextMuted))
-      } catch {}
-      
+
       if (!nextMuted && volume === 0) {
         setVolume(0.5)
         videoRef.current.volume = 0.5
@@ -273,15 +266,9 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
       if (clamped > 0 && isMuted) {
         videoRef.current.muted = false
         setIsMuted(false)
-        try {
-          localStorage.setItem('eclipse_video_muted', 'false')
-        } catch {}
       } else if (clamped === 0 && !isMuted) {
         videoRef.current.muted = true
         setIsMuted(true)
-        try {
-          localStorage.setItem('eclipse_video_muted', 'true')
-        } catch {}
       }
     }
   }
@@ -326,11 +313,7 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
     >
       {/* Loading Spinner */}
       {isLoading && !hasError && (
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10 bg-black/40 backdrop-blur-xs">
-          <div className="w-14 h-14 rounded-2xl bg-black/70 backdrop-blur-md flex items-center justify-center border border-white/10 shadow-2xl">
-            <Loader2 size={28} className="animate-spin text-white" />
-          </div>
-        </div>
+        <div className="absolute inset-0 pointer-events-none z-10" role="status" aria-label={t('loading')}><CoverLoading /></div>
       )}
 
       {/* Fallback / Error State */}
@@ -359,6 +342,7 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
         ref={videoRef}
         poster={poster}
         autoPlay={!suspended}
+        muted={isMuted}
         playsInline
         className={`w-full h-full object-contain transition-opacity duration-300 ${isLoading ? 'opacity-40' : 'opacity-100'}`}
         onLoadStart={() => setIsLoading(true)}
@@ -368,7 +352,7 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
         onPause={() => setIsPlaying(false)}
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
-        onError={handleVideoError}
+        onLoadedData={() => setIsLoading(false)}
         onEnded={() => setIsPlaying(false)}
       />
 
@@ -425,6 +409,7 @@ export function CustomVideoPlayer({ src, poster, suspended = false }: CustomVide
               >
                 <button 
                   onClick={toggleMute} 
+                  data-video-mute
                   className="hover:text-white transition-colors focus:outline-none flex items-center justify-center cursor-pointer"
                   title={isMuted ? t('uiVideoUnmute') : t('uiVideoMute')}
                 >

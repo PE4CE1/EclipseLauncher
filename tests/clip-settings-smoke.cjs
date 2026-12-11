@@ -1,6 +1,16 @@
 const assert=require('node:assert/strict')
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
+async function verifyToastPosition({ click, until, calls }) {
+  await click('[role="combobox"][aria-label="Position des Clip-Overlays"]')
+  await until('!!document.querySelector(\'[role="option"][data-select-value="bottom-left"]\')')
+  await click('[role="option"][data-select-value="bottom-left"]')
+  assert.equal(calls.filter(call=>call.name==='launcher-settings').at(-1).payload.overlayClipToastPosition,'bottom-left')
+  await click('#clip-setting-preview-toast')
+  assert.equal(calls.at(-1).name,'toast')
+  assert.equal(calls.at(-1).payload.position,'bottom-left')
+}
+
 module.exports=async({window,evaluate,capture,click:rawClick,change,key,until,calls})=>{
   const click=async selector=>{
     await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});true`)
@@ -25,7 +35,7 @@ module.exports=async({window,evaluate,capture,click:rawClick,change,key,until,ca
   await click('.clip-settings-swatches button[aria-label=Cyan]')
   assert.equal(await evaluate('document.querySelector(".clip-settings-swatches button[aria-label=Cyan]").getAttribute("aria-pressed")'),'true')
   assert.equal(calls.filter(call=>call.name==='launcher-settings').at(-1).payload.overlayClipToastColor,'#00d2ff')
-  await click('#clip-setting-preview-toast');assert.equal(calls.at(-1).name,'toast')
+  await verifyToastPosition({ click, until, calls })
 
   const tab=async id=>{
     await evaluate(`document.getElementById('clip-settings-tab-${id}').scrollIntoView({block:'nearest',inline:'nearest'});true`)
@@ -166,6 +176,7 @@ module.exports=async({window,evaluate,capture,click:rawClick,change,key,until,ca
   return{tabs:7,autoClipGames:5,autoClipAccordion:true,autoClipOptIn:true,manualGameShortcuts:true,autoClipSetup:true,autosave:true,nativeSelects:true,nativeOnly:true,noEngineSelector:true,micOptIn:true,micCleanup:true,hotkeyCancel:true,hotkeyCapture:true,sourceSelection:true,folderPicker:true,responsive:true,localized:true}
 }
 
+module.exports.verifyToastPosition = verifyToastPosition
 module.exports.toolbar=async({evaluate,capture,until})=>{
   await evaluate('document.querySelector("[data-clip-library]").scrollTop=340;true');await wait(150)
   assert.ok(await evaluate('(()=>{const input=document.querySelector(".clip-library-search input"),r=input.getBoundingClientRect();return r.top>=0&&r.top<25&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===input})()'),'Sticky controls remain visible, clickable and attached to the top edge')

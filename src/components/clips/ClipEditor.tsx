@@ -13,6 +13,8 @@ import { clampClipPosition, minimumClipSelection, clipOutputDuration, clipOutput
 import { useClipEdits } from './useClipEdits'
 import type { DiscordClipCopy } from './useDiscordClipCopy'
 import { clipExportRequest, DISCORD_FILE_LIMIT_BYTES } from '../../services/clipSharing'
+import { CLIP_OUTRO_DURATION } from '../../services/clipBranding'
+import { ClipBrandingControls, ClipBrandPreview } from './ClipBranding'
 import './clip-editor.css'
 import {useMediaCleanup} from '../../hooks/useMediaCleanup'
 
@@ -54,7 +56,7 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
   const [analyzing, setAnalyzing] = useState(true)
   const [analysisAttempt, setAnalysisAttempt] = useState(0)
   const edits = useClipEdits(clip)
-  const { state: { title, start, end, gameVolume, micVolume, discordVolume = 1, desktopVolume = 1, cuts, output, cropX }, duration, setDuration, read: readEdit, readDuration, change, begin: beginEdit, commit: commitEdit, undo, redo } = edits
+  const { state: { title, start, end, gameVolume, micVolume, discordVolume = 1, desktopVolume = 1, cuts, output, cropX, watermark, outro }, duration, setDuration, read: readEdit, readDuration, change, begin: beginEdit, commit: commitEdit, undo, redo } = edits
   const [cutMark, setCutMark] = useState<number | null>(null)
   const [smallExport, setSmallExport] = useState(false)
   const [position, setPosition] = useState(() => readEdit().start)
@@ -69,6 +71,7 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
   const [optimizing, setOptimizing] = useState(false)
   const [menu, setMenu] = useState(false)
   const [advanced, setAdvanced] = useState(false)
+  const [previewOutro, setPreviewOutro] = useState(false)
   const [error, setError] = useState('')
   const playbackPrepare=useRef<(player:HTMLVideoElement)=>boolean>(()=>false)
   const playbackError=useRef<(error:unknown)=>void>(()=>{})
@@ -76,6 +79,12 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
   const playback=useRef<ReturnType<typeof createClipPlayback>>()
   if(!playback.current)playback.current=createClipPlayback(()=>video.current,player=>playbackPrepare.current(player),setPlayRequested,reason=>playbackError.current(reason))
   const facts = analysis?.clip || clip
+  const sourceWidth = facts.width || video.current?.videoWidth || 16
+  const sourceHeight = facts.height || video.current?.videoHeight || 9
+  const previewRatio = output === 'portrait' ? 9/16 : output === 'square' ? 1 : sourceWidth / sourceHeight
+  const showOutro = !!outro && previewOutro
+  const hasTimelineOutro = !!outro && duration > 0
+  const showBranding = showOutro || !!watermark && mediaReady
   const frameRate = useRef(60); frameRate.current = facts.averageFps || facts.captureFps || 60
   const src = useMemo(() => `${clip.videoUrl.split('?')[0]}?v=${clip.videoFileSize || clip.fileSize || clip.createdAt}`, [clip.id, clip.videoUrl, clip.videoFileSize, clip.fileSize, clip.createdAt])
   const separate = analysis?.separateAudio === true
@@ -171,6 +180,7 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
   }, [readEdit, readDuration, stopAtEnd, paintPosition, syncAudio])
 
   const seek = useCallback((value: number) => {
+    setPreviewOutro(false)
     const bounds = readEdit(), cut = bounds.cuts?.find(cut=>value>=cut.start&&value<cut.end)
     const backwards = value < (drag.current === 'seek' ? dragOrigin.current : video.current?.currentTime ?? bounds.start)
     const target = clampClipPosition(cut&&backwards&&cut.start>bounds.start?cut.start-.004:value, bounds)
@@ -204,6 +214,7 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
     return true
   }
   const togglePlay = useCallback(() => {
+    setPreviewOutro(false)
     if(playback.current?.wanted()||video.current&&!video.current.paused){pauseMedia();return}
     cancelAnimationFrame(seekFrame.current);seekFrame.current=0;pendingSeek.current=null
     clearTimeout(boundaryTimer.current)
@@ -287,7 +298,10 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
         return
       }
       if (typing) return
-      if (event.code === 'Space'||event.key===' ') { event.preventDefault();event.stopPropagation();if(!event.repeat)togglePlay() }
+      if (event.code === 'Space'||event.key===' ') {
+        if ((event.target as HTMLElement)?.closest('.clip-branding button,.clip-brand-outro button,.clip-timeline-outro')) return
+        event.preventDefault();event.stopPropagation();if(!event.repeat)togglePlay()
+      }
       else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); stepPosition((event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 5 : 1)) }
       else if (event.key.toLowerCase() === 'f') { event.preventDefault(); toggleFullscreen() }
     }
@@ -335,10 +349,11 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
   const close = () => { commitEdit(); void edits.flush(); onClose() }
   closeAction.current = close
   const ticks = Array.from({ length: 7 },(_,i)=>duration*i/6)
+  const previewEndCard = () => { pauseMedia(); setPreviewOutro(value => !value) }
 
   async function exportClip() {
     if (!duration || exporting) return
-    setExporting(true); setError(''); pauseMedia()
+    setExporting(true); setError(''); setPreviewOutro(false); pauseMedia()
     try {
       const state = readEdit()
       await edits.flush()
@@ -348,6 +363,7 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
     } catch (reason) { setError(String(reason)) } finally { setExporting(false) }
   }
   async function prepareShare() {
+    setPreviewOutro(false)
     pauseMedia()
     await edits.flush()
     return clipExportRequest(clip,readEdit())
@@ -399,14 +415,14 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
           <button data-clip-discard-draft disabled={!edits.hasDraft} onClick={()=>{setMenu(false);pauseMedia();void edits.discard();seek(readEdit().start)}}><RotateCcw size={14}/>{de?'Entwurf verwerfen':'Discard draft'}</button>
           <button disabled={discordCopy.busy} onClick={()=>{setMenu(false);onDelete()}}><Trash2 size={14}/>{de?'Clip löschen':'Delete clip'}</button>
         </div>}</div>
-        <button className="clip-discord-button" data-clip-copy-discord disabled={discordCopy.busy||exporting||optimizing||!duration} title={de?'Schnitt und Tonmischung als Datei bis 20 MB kopieren. In Discord mit Strg+V einfügen.':'Copy the edited clip and audio mix up to 20 MB. Paste into Discord with Ctrl+V.'} onClick={()=>void discordCopy.copy(clip.id,prepareShare)}>{copying?<Loader2 size={14} className="animate-spin"/>:copyStatus?.phase==='copied'?<Check size={14}/>:<Copy size={14}/>}<span>{copying?(de?'Wird vorbereitet…':'Preparing…'):copyStatus?.phase==='copied'?(de?'Kopiert':'Copied'):(de?'Für Discord kopieren':'Copy for Discord')}</span></button>
+        <button className="clip-discord-button" data-clip-copy-discord disabled={discordCopy.busy||exporting||optimizing||!duration} aria-label={de?'Für Discord kopieren':'Copy for Discord'} title={de?'Schnitt und Tonmischung als Datei bis 20 MB kopieren. In Discord mit Strg+V einfügen.':'Copy the edited clip and audio mix up to 20 MB. Paste into Discord with Ctrl+V.'} onClick={()=>void discordCopy.copy(clip.id,prepareShare)}>{copying?<Loader2 size={14} className="animate-spin"/>:copyStatus?.phase==='copied'?<Check size={14}/>:<Copy size={14}/>}<span>{copying?(de?'Wird vorbereitet…':'Preparing…'):copyStatus?.phase==='copied'?(de?'Kopiert':'Copied'):(de?'Für Discord kopieren':'Copy for Discord')}</span></button>
         <button className="clip-export-button" onClick={()=>void exportClip()} disabled={exporting||optimizing||discordCopy.busy||!duration} data-clip-export>{exporting?<Loader2 size={14} className="animate-spin"/>:<Download size={14}/>} {exporting?(de?'Exportiere …':'Exporting…'):(de?'Exportieren':'Export')}</button>
         <button className="clip-icon-button" onClick={close} aria-label={de?'Schließen':'Close'}><X size={17}/></button>
       </header>
       {copyStatus&&<p className="clip-discord-status" data-clip-share-message role={copyStatus.phase==='error'?'alert':'status'}>{copyStatus.message}</p>}
       <div className="clip-editor-workspace">
         <div className="clip-editor-preview">
-          <div ref={stage} className={`clip-preview-stage ${output && output !== 'source' ? 'clip-preview-cropped' : ''}`} data-clip-stage aria-busy={mediaPending} style={output && output !== 'source' ? { '--clip-ratio': output === 'portrait' ? '9/16' : '1', '--clip-crop-x': `${(cropX ?? .5)*100}%` } as React.CSSProperties : undefined}>
+          <div ref={stage} className={`clip-preview-stage ${output && output !== 'source' ? 'clip-preview-cropped' : ''}`} data-clip-stage data-clip-brand={showBranding || undefined} data-clip-outro-preview={showOutro || undefined} aria-busy={mediaPending && !showOutro} style={output && output !== 'source' ? { '--clip-ratio': previewRatio, '--clip-crop-x': `${(cropX ?? .5)*100}%` } as React.CSSProperties : undefined}>
             <video ref={video} src={src} poster={clip.thumbnailUrl||undefined} preload="auto" playsInline muted={separate} onClick={togglePlay} onDoubleClick={toggleFullscreen}
               onLoadStart={()=>{setMediaPending(true);setMediaReady(false);mediaFailed.current=false}}
               onLoadedMetadata={()=>{const value=video.current?.duration;if(value&&Number.isFinite(value)){setDuration(value);constrainPlayback();setPosition(paintPosition(video.current?.currentTime||0))}}}
@@ -420,15 +436,45 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
             {externalGame&&<audio ref={gameAudio} src={analysis?.game?.url} preload="auto" onCanPlay={()=>syncAudio()}/>}
             {separate&&analysis?.discord?.url&&<audio ref={discordAudio} src={analysis.discord.url} preload="auto" onCanPlay={()=>syncAudio()}/>}
             {externalMic&&<audio ref={micAudio} src={analysis?.mic?.url} preload="auto" onCanPlay={()=>syncAudio()}/>}
-            {mediaPending&&<div className="clip-player-loading" data-clip-loading role="status"><Loader2 size={24} className="animate-spin"/><span>{de?'Clip wird geladen…':'Loading clip…'}</span></div>}
-            {!playing&&!playRequested&&!mediaPending&&<button className="clip-stage-play" onClick={togglePlay} aria-label={de?'Abspielen':'Play'}><Play size={26} fill="currentColor"/></button>}
+            {showBranding&&<ClipBrandPreview watermark={watermark} ratio={previewRatio} outro={showOutro} de={de}
+              onEnd={()=>setPreviewOutro(false)} onError={()=>{setPreviewOutro(false);setError(de?'Die Abspannvorschau konnte nicht geladen werden.':'The outro preview could not be loaded.')}}/>}
+            {mediaPending&&!showOutro&&<div className="clip-player-loading" data-clip-loading role="status"><Loader2 size={24} className="animate-spin"/><span>{de?'Clip wird geladen…':'Loading clip…'}</span></div>}
+            {!showOutro&&!playing&&!playRequested&&!mediaPending&&<button className="clip-stage-play" onClick={togglePlay} aria-label={de?'Abspielen':'Play'}><Play size={26} fill="currentColor"/></button>}
             {fullscreen&&<button className="clip-stage-fullscreen" onClick={toggleFullscreen}><Minimize size={18}/></button>}
           </div>
           <div className="clip-transport"><div><button data-clip-play onClick={togglePlay} aria-label={playing||playRequested?(de?'Pausieren':'Pause'):(de?'Abspielen':'Play')}>{playing||playRequested?<Pause size={17} fill="currentColor"/>:<Play size={17} fill="currentColor"/>}</button><button onClick={()=>stepPosition(-1)} title="−1s"><ChevronLeft size={16}/></button><button onClick={()=>stepPosition(1)} title="+1s"><ChevronRight size={16}/></button><span className="clip-timecode" data-clip-time>{time(clipOutputTime(position,edits.state),true)} <i>/ {time(clipOutputDuration(edits.state),true)}</i></span></div>
             <div><Select value={speed} onChange={event=>setSpeed(Number(event.target.value))} aria-label={de?'Geschwindigkeit':'Playback speed'}>{[.5,.75,1,1.25,1.5,2].map(value=><option key={value} value={value}>{value}×</option>)}</Select><button onClick={toggleFullscreen} title={de?'Vollbild (F)':'Fullscreen (F)'} data-clip-fullscreen><Maximize size={16}/></button></div></div>
         </div>
+        <div className="clip-editor-timeline" data-has-outro={hasTimelineOutro || undefined}><div className="clip-timeline-heading"><span><Film size={13}/>{de?'Zeitleiste':'Timeline'}</span><span>{de?'Leertaste: Wiedergabe · ← →: 1 s · Umschalt: 5 s':'Space: play · ← →: 1s · Shift: 5s'}</span></div>
+          <div className="clip-ruler"><span>{advanced?(de?'Spuren':'Tracks'):(de?'Video':'Video')}</span><div>{ticks.map((value,i)=><span key={i} style={{left:`${i/6*100}%`}}>{time(value,duration<10)}</span>)}</div></div>
+          <div className="clip-tracks"><div className="clip-track clip-track--video" hidden={advanced}><ClipVideoStrip src={src} enabled={mediaReady} durationHint={clip.duration} poster={clip.thumbnailUrl} label={de?'Video-Vorschaubilder':'Video thumbnails'} loadingLabel={de?'Vorschau wird geladen…':'Loading preview…'}/></div>{advanced&&<>{(gameAvailable||!analysis?.desktop?.available)&&track('game')}{analysis?.desktop?.available&&track('desktop')}{track('mic')}{analysis?.discord?.available&&track('discord')}</>}
+            <div ref={timeline} className="clip-timeline-interaction" data-clip-timeline onPointerDown={event=>begin(event,'seek')} onPointerMove={event=>{if(drag.current)move(event.clientX)}} onPointerUp={finish} onPointerCancel={cancelDrag}>
+              <div className="clip-excluded clip-excluded--left" style={{width:`${duration?start/duration*100:0}%`}}/><div className="clip-excluded clip-excluded--right" style={{left:`${duration?end/duration*100:100}%`}}/>
+              <div className="clip-trim-selection" style={{left:`${duration?start/duration*100:0}%`,right:`${duration?(1-end/duration)*100:0}%`}}/>
+              {cuts?.map((cut,index)=><div key={index} className="clip-removed-section" data-clip-cut style={{left:`${duration?cut.start/duration*100:0}%`,width:`${duration?(cut.end-cut.start)/duration*100:0}%`}}/>)}
+              <button className="clip-trim-handle clip-trim-handle--start" data-trim-handle="start" aria-label={de?'Anfang verschieben':'Move start'} style={{left:`${duration?start/duration*100:0}%`}} onPointerDown={event=>begin(event,'start')} onPointerMove={event=>{event.stopPropagation();if(drag.current==='start')move(event.clientX)}} onPointerUp={event=>{event.stopPropagation();finish(event)}} onPointerCancel={cancelDrag}>Ⅱ</button>
+              <button className="clip-trim-handle clip-trim-handle--end" data-trim-handle="end" aria-label={de?'Ende verschieben':'Move end'} style={{left:`${duration?end/duration*100:100}%`}} onPointerDown={event=>begin(event,'end')} onPointerMove={event=>{event.stopPropagation();if(drag.current==='end')move(event.clientX)}} onPointerUp={event=>{event.stopPropagation();finish(event)}} onPointerCancel={cancelDrag}>Ⅱ</button>
+              {hasTimelineOutro && <button type="button" className="clip-timeline-outro" style={{ left: `${end / duration * 100}%` }}
+                aria-pressed={showOutro} aria-label={de ? 'Abspannvorschau umschalten' : 'Toggle outro preview'}
+                title={de ? 'Eclipse-Abspann ansehen' : 'Preview Eclipse outro'}
+                onPointerDown={event => event.stopPropagation()} onClick={previewEndCard}>
+                {showOutro ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
+                <span>{de ? 'Abspann' : 'Outro'}</span><small>+{CLIP_OUTRO_DURATION} s</small>
+              </button>}
+              <div ref={playhead} className="clip-playhead" data-clip-playhead style={{left:`${duration?clampClipPosition(position,{start,end})/duration*100:0}%`}}/>
+            </div>
+          </div>
+          <div className="clip-editor-footer">
+            <button type="button" data-clip-open-editor aria-expanded={advanced} onClick={()=>{commitEdit();setAdvanced(value=>!value)}}>{advanced?<ChevronLeft size={14}/>:<SlidersHorizontal size={14}/>}<span>{advanced?(de?'Zurück zum Clip':'Back to clip'):(de?'Im Editor öffnen':'Open in editor')}</span></button>
+            <span>{de?'Ziehe die Ränder zum Schneiden':'Drag the edges to trim'}</span>
+            <button type="button" className="clip-editor-delete" data-clip-delete disabled={clip.protectedFromDeletion || exporting || optimizing || discordCopy.busy} onClick={()=>{setMenu(false);onDelete()}}><Trash2 size={14} aria-hidden="true" />{clip.protectedFromDeletion ? (de ? 'Vor Löschen geschützt' : 'Protected from deletion') : (de ? 'Löschen' : 'Delete')}</button>
+          </div>
+        </div>
         <aside className="clip-inspector">
           <div className="clip-quick-rename"><label htmlFor="clip-title"><Pencil size={12}/>{de?'Clip-Name':'Clip name'}</label><input id="clip-title" data-clip-title value={title} maxLength={500} onFocus={()=>beginEdit('title')} onChange={event=>{beginEdit('title');change({title:event.target.value})}} onBlur={()=>{if(!readEdit().title.trim())change({title:edits.baseTitle});commitEdit('title');void edits.flush()}} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();event.currentTarget.blur()}}} aria-label={de?'Clip-Titel':'Clip title'}/><span>{de?'Wird automatisch gespeichert':'Saves automatically'}</span></div>
+          <ClipBrandingControls de={de} watermark={watermark} outro={outro} previewing={showOutro}
+            change={patch=>{if(patch.outro===false)setPreviewOutro(false);change(patch)}}
+            preview={previewEndCard}/>
           <h3>{de?'Clip-Details':'Clip details'}</h3>
           {analyzing?<p className="clip-analysis-status"><Loader2 size={13} className="animate-spin"/>{de?'Datei wird geprüft …':'Inspecting file…'}</p>:<dl>
             <div><dt>{de?'Auflösung':'Resolution'}</dt><dd>{facts.width&&facts.height?`${facts.width} × ${facts.height}`:'—'}</dd></div>
@@ -441,7 +487,7 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
           {!!facts.requestedResolution&&<p className="clip-source-note">{de?'Aufnahme-Ziel':'Capture target'}: {facts.requestedResolution} · {facts.requestedFps} FPS<br/>{de?'Quelle':'Source'}: {facts.captureWidth&&facts.captureHeight?`${facts.captureWidth} × ${facts.captureHeight}`:'—'}{facts.captureFps?` · ${facts.captureFps} FPS`:''}</p>}
           <h3>{de?'Ausschnitt':'Selection'}</h3><label>{de?'Anfang':'Start'}<input data-clip-trim-start type="number" min="0" max={Math.max(0,end-.1)} step=".01" value={Number(start.toFixed(2))} onFocus={()=>beginEdit('start-input')} onBlur={()=>commitEdit('start-input')} onChange={event=>{beginEdit('start-input');pauseMedia();changeTrim('start',Number(event.target.value)||0)}}/></label>
           <label>{de?'Ende':'End'}<input data-clip-trim-end type="number" min={Math.min(duration,start+.1)} max={duration} step=".01" value={Number(end.toFixed(2))} onFocus={()=>beginEdit('end-input')} onBlur={()=>commitEdit('end-input')} onChange={event=>{beginEdit('end-input');pauseMedia();changeTrim('end',Number(event.target.value)||duration)}}/></label>
-          <div className="clip-selection-duration"><span>{de?'Länge':'Length'}</span><strong>{time(clipOutputDuration(edits.state),true)}</strong></div>
+          <div className="clip-selection-duration"><span>{outro?(de?'Länge mit Abspann':'Length with outro'):(de?'Länge':'Length')}</span><strong>{time(clipOutputDuration(edits.state)+(outro?CLIP_OUTRO_DURATION:0),true)}</strong></div>
           <button className="clip-reset-button" data-clip-reset-selection onClick={()=>{beginEdit('reset');change({start:0,end:duration,cuts:undefined});commitEdit('reset');seek(readEdit().start)}}><RotateCcw size={12}/>{de?'Ausschnitt zurücksetzen':'Reset selection'}</button>
           {advanced&&<><h3>{de?'Bereiche entfernen':'Remove sections'}</h3>
           <p className="clip-source-note">{de?'Markiere Anfang und Ende der Pause. Die übrigen Teile werden lückenlos zusammengefügt.':'Mark the start and end of a gap. Remaining sections are joined seamlessly.'}</p>
@@ -462,24 +508,6 @@ export function ClipEditor({ clip, onClose, onDelete, onCopy, onOptimize, discor
           <ClipSharePanel filePath={clip.filePath} de={de} blocked={exporting||optimizing||discordCopy.busy||!duration} onBusy={setExporting} request={prepareShare}/>
           {!analyzing&&analysis?.success&&!separate&&<p className="clip-source-note">{de?'Dieser ältere Clip enthält zusammengemischten Ton. Eine separate Mikrofonspur ist darin nicht vorhanden.':'This older clip contains mixed audio. A separate microphone track is not available.'}</p>}
         </aside>
-        <div className="clip-editor-timeline"><div className="clip-timeline-heading"><span><Film size={13}/>{de?'Zeitleiste':'Timeline'}</span><span>{de?'Leertaste: Wiedergabe · ← →: 1 s · Umschalt: 5 s':'Space: play · ← →: 1s · Shift: 5s'}</span></div>
-          <div className="clip-ruler"><span>{advanced?(de?'Spuren':'Tracks'):(de?'Video':'Video')}</span><div>{ticks.map((value,i)=><span key={i} style={{left:`${i/6*100}%`}}>{time(value,duration<10)}</span>)}</div></div>
-          <div className="clip-tracks"><div className="clip-track clip-track--video" hidden={advanced}><ClipVideoStrip src={src} enabled={mediaReady} durationHint={clip.duration} poster={clip.thumbnailUrl} label={de?'Video-Vorschaubilder':'Video thumbnails'} loadingLabel={de?'Vorschau wird geladen…':'Loading preview…'}/></div>{advanced&&<>{(gameAvailable||!analysis?.desktop?.available)&&track('game')}{analysis?.desktop?.available&&track('desktop')}{track('mic')}{analysis?.discord?.available&&track('discord')}</>}
-            <div ref={timeline} className="clip-timeline-interaction" data-clip-timeline onPointerDown={event=>begin(event,'seek')} onPointerMove={event=>{if(drag.current)move(event.clientX)}} onPointerUp={finish} onPointerCancel={cancelDrag}>
-              <div className="clip-excluded clip-excluded--left" style={{width:`${duration?start/duration*100:0}%`}}/><div className="clip-excluded clip-excluded--right" style={{left:`${duration?end/duration*100:100}%`}}/>
-              <div className="clip-trim-selection" style={{left:`${duration?start/duration*100:0}%`,right:`${duration?(1-end/duration)*100:0}%`}}/>
-              {cuts?.map((cut,index)=><div key={index} className="clip-removed-section" data-clip-cut style={{left:`${duration?cut.start/duration*100:0}%`,width:`${duration?(cut.end-cut.start)/duration*100:0}%`}}/>)}
-              <button className="clip-trim-handle clip-trim-handle--start" data-trim-handle="start" aria-label={de?'Anfang verschieben':'Move start'} style={{left:`${duration?start/duration*100:0}%`}} onPointerDown={event=>begin(event,'start')} onPointerMove={event=>{event.stopPropagation();if(drag.current==='start')move(event.clientX)}} onPointerUp={event=>{event.stopPropagation();finish(event)}} onPointerCancel={cancelDrag}>Ⅱ</button>
-              <button className="clip-trim-handle clip-trim-handle--end" data-trim-handle="end" aria-label={de?'Ende verschieben':'Move end'} style={{left:`${duration?end/duration*100:100}%`}} onPointerDown={event=>begin(event,'end')} onPointerMove={event=>{event.stopPropagation();if(drag.current==='end')move(event.clientX)}} onPointerUp={event=>{event.stopPropagation();finish(event)}} onPointerCancel={cancelDrag}>Ⅱ</button>
-              <div ref={playhead} className="clip-playhead" data-clip-playhead style={{left:`${duration?clampClipPosition(position,{start,end})/duration*100:0}%`}}/>
-            </div>
-          </div>
-          <div className="clip-editor-footer">
-            <button type="button" data-clip-open-editor aria-expanded={advanced} onClick={()=>{commitEdit();setAdvanced(value=>!value)}}>{advanced?<ChevronLeft size={14}/>:<SlidersHorizontal size={14}/>}<span>{advanced?(de?'Zurück zum Clip':'Back to clip'):(de?'Im Editor öffnen':'Open in editor')}</span></button>
-            <span>{de?'Ziehe die Ränder zum Schneiden':'Drag the edges to trim'}</span>
-            <button type="button" className="clip-editor-delete" data-clip-delete disabled={exporting||optimizing||discordCopy.busy} onClick={()=>{setMenu(false);onDelete()}}><Trash2 size={14} aria-hidden="true" />{de?'Löschen':'Delete'}</button>
-          </div>
-        </div>
       </div>
       {(error||edits.saveError||analysis?.success===false)&&<div role="alert" className="clip-editor-error"><AlertCircle size={14}/><span>{error||edits.saveError||(de?'Die Mediendaten konnten nicht geprüft werden.':'Media analysis failed.')}</span><button onClick={()=>{if(edits.saveError)void edits.retry();else{setError('');if(mediaFailed.current){setMediaPending(true);video.current?.load();playback.current?.play()}setAnalysisAttempt(value=>value+1)}}}>{edits.saveError?(de?'Erneut speichern':'Save again'):(de?'Erneut prüfen':'Retry')}</button></div>}
     </section>

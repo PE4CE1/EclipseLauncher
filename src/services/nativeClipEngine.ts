@@ -2,7 +2,8 @@ import {useClipStore} from '../store/clipStore'
 import {useGameStore} from '../store/gameStore'
 import {sendAppNotification} from './notificationService'
 import {playNotificationSound} from './soundService'
-import {clipProfileDuration} from './clipProfiles'
+import { resolveGameClipSettings, resolveGameProfile, type GameProfile } from './gameProfiles'
+import { watchNativeGameSession } from './nativeGameSession'
 import {setCaptureMemoryActive} from './mediaMemory'
 import {captureErrorMessage,describeCaptureError,nativeFailureNeedsRestart} from './captureErrors'
 import type {ClipSettings} from '../types/game'
@@ -11,14 +12,13 @@ let initialized=false,active=false,claimed=false,wanted=false
 let generation=0,startRevision=0,recoveryAttempts=0,lastStartedAt=0
 let pendingStart:Promise<boolean>|undefined,pendingStop:Promise<unknown>|undefined
 let restartTimer:ReturnType<typeof setTimeout>|undefined
-let recordingSettings:ClipSettings|undefined,detectedGameName:string|undefined
+let recordingSettings: ClipSettings | undefined
+let recordingProfile: GameProfile | undefined
+let detectedGame: { name: string; exeName?: string; startTime: number } | undefined
 const cleanups:(()=>void)[]=[]
 const keep=(cleanup:unknown)=>{if(typeof cleanup==='function')cleanups.push(cleanup as ()=>void)}
 const de=()=>useGameStore.getState().settings.language!=='en'
-const settingsForGame=()=>{
-  const settings=useClipStore.getState().settings
-  return{...settings,replayDurationSeconds:clipProfileDuration(settings,detectedGameName||useGameStore.getState().activeGame?.name)}
-}
+const activeProfile = () => resolveGameProfile(useGameStore.getState().settings.gameProfiles, detectedGame)
 function releaseCapture(){
   const stop=claimed;claimed=false;active=false;recordingSettings=undefined
   if(stop){
@@ -54,7 +54,9 @@ async function startNative():Promise<boolean>{
   try{
     if(pendingStop){await pendingStop;pendingStop=undefined}
     if(revision!==startRevision||!wanted)return false
-    const settings=settingsForGame(),api=window.electronAPI?.clips
+    const profile = activeProfile()
+    const settings = resolveGameClipSettings(useClipStore.getState().settings, detectedGame, profile)
+    const api = window.electronAPI?.clips
     if(!settings.enabled)return false
     if(!api?.nativeStart||!api.nativeSnapshot)throw new Error('native-api-unavailable')
     claimed=true
@@ -66,8 +68,8 @@ async function startNative():Promise<boolean>{
     const status=await api.nativeStart(settings.replayDurationSeconds)
     if(revision!==startRevision||!wanted)return false
     if(!status.success)throw new Error(status.error||'native-start-failed')
-    active=true;lastStartedAt=Date.now();recordingSettings=settings;setCaptureMemoryActive(true)
-    useClipStore.getState().setCaptureStatus({...status,engine:'native',micAvailable:settings.captureMic?status.micAvailable:false,gameAudioAvailable:audio?.game,discordAvailable:audio?.discord,
+    active=true;lastStartedAt=Date.now();recordingSettings=settings;recordingProfile=profile;setCaptureMemoryActive(true)
+    useClipStore.getState().setCaptureStatus({...status,engine:'native',micEnabled:settings.captureMic,micAvailable:settings.captureMic?status.micAvailable:false,gameAudioAvailable:audio?.game,discordAvailable:audio?.discord,
       ...(applicationUnsupported?{errorCode:'application-audio-unsupported',error:captureErrorMessage('application-audio-unsupported',de())}:{})})
     useClipStore.getState().setIsReplayBufferActive(true)
     void api.setCaptureActive?.(true).catch(()=>{})
@@ -111,7 +113,7 @@ export async function triggerInstantClip(options?:{customTitle?:string;customTag
   try{
     const settings=recordingSettings||store.settings,appSettings=useGameStore.getState().settings,game=useGameStore.getState().activeGame
     const title=options?.customTitle||`${game?.name||'Gameplay'} Highlight`
-    if(settings.playSoundOnClip!==false&&(appSettings.soundEffects??true))try{playNotificationSound(appSettings.notificationSound||'eclipse_calm')}catch{}
+    if(settings.playSoundOnClip!==false&&(appSettings.soundEffects??true))try{playNotificationSound(appSettings.notificationSound,appSettings.notificationVolume)}catch{}
     if(settings.notifyOnClip!==false&&appSettings.overlayClipNotification!==false&&window.electronAPI?.showClipToast){
       toastId=crypto.randomUUID()
       void window.electronAPI.showClipToast({requestId:toastId,status:'saving',title:options?.customTitle,gameTitle:game?.name||'Gameplay',duration:settings.replayDurationSeconds,language:appSettings.language,color:appSettings.overlayClipToastColor}).catch(()=>{})
@@ -161,12 +163,12 @@ export async function triggerInstantClip(options?:{customTitle?:string;customTag
 export function disposeClipEngine(){
   initialized=false;generation++
   for(const cleanup of cleanups.splice(0))try{cleanup()}catch{}
-  stopReplayBuffer();detectedGameName=undefined
+  stopReplayBuffer();detectedGame=undefined
 }
 export function initClipEngine(){
   if(initialized)return disposeClipEngine
   initialized=true;const token=++generation
-  const reconnect=()=>{const state=useClipStore.getState();if(active&&state.settings.captureMic&&state.captureStatus.micAvailable===false)void retryMicrophoneCapture()}
+  const reconnect=()=>{const state=useClipStore.getState();if(active&&recordingSettings?.captureMic&&state.captureStatus.micAvailable===false)void retryMicrophoneCapture()}
   navigator.mediaDevices?.addEventListener?.('devicechange',reconnect);window.addEventListener('focus',reconnect)
   keep(()=>{navigator.mediaDevices?.removeEventListener?.('devicechange',reconnect);window.removeEventListener('focus',reconnect)})
   keep(window.electronAPI?.clips?.onNativeStatus?.(status=>{
@@ -179,21 +181,33 @@ export function initClipEngine(){
     const state=useClipStore.getState()
     if(active&&state.settings.separateApplications)state.setCaptureStatus({...state.captureStatus,...(status.channel==='game'?{gameAudioAvailable:status.available}:{discordAvailable:status.available})})
   }))
-  void window.electronAPI?.clips?.getSettings?.().then(saved=>{
-    if(!initialized||token!==generation)return
-    if(saved){useClipStore.getState().setSettings(saved);if(saved.enabled&&saved.screenRecordingOnAppStart)void startReplayBuffer()}
-  }).catch(()=>{})
+  let settingsReady = false
+  const startForCurrentSession = () => {
+    const { settings } = useClipStore.getState()
+    if (settings.enabled && (detectedGame ? settings.autoStartOnGame !== false || wanted || settings.screenRecordingOnAppStart : settings.screenRecordingOnAppStart)) {
+      void startReplayBuffer(!!detectedGame)
+    }
+  }
+  void Promise.resolve(window.electronAPI?.clips?.getSettings?.()).then(saved => {
+    if (initialized && token === generation && saved) useClipStore.getState().setSettings(saved)
+  }).catch(() => {}).then(() => {
+    if (!initialized || token !== generation) return
+    settingsReady = true
+    startForCurrentSession()
+  })
   let previous=useClipStore.getState().settings
   keep(useClipStore.subscribe(state=>{
     const settings=state.settings
     if(settings===previous)return
-    const before=previous;previous=settings
-    const critical=(['separateApplications','captureDesktop','audioRecordingOption','captureMic','selectedMonitorId','fps','quality','micDeviceId','audioOutputDeviceId','bitrate','videoEncoder']as const).some(key=>settings[key]!==before[key])
-      ||!!settings.separateApplications&&(settings.gameAudioProcess!==before.gameAudioProcess||settings.captureDiscord!==before.captureDiscord)
-    const game=detectedGameName||useGameStore.getState().activeGame?.name
+    const profile = recordingSettings ? recordingProfile : activeProfile()
+    const before = resolveGameClipSettings(previous, detectedGame, profile)
+    previous = settings
+    const next = resolveGameClipSettings(settings, detectedGame, profile)
+    const critical=(['separateApplications','captureDesktop','audioRecordingOption','captureMic','selectedMonitorId','fps','quality','micDeviceId','audioOutputDeviceId','bitrate','videoEncoder']as const).some(key=>next[key]!==before[key])
+      ||!!next.separateApplications&&(next.gameAudioProcess!==before.gameAudioProcess||next.captureDiscord!==before.captureDiscord)
     if(active&&recordingSettings){
-      recordingSettings={...settings,replayDurationSeconds:clipProfileDuration(settings,game)}
-      if(clipProfileDuration(settings,game)!==clipProfileDuration(before,game)){
+      recordingSettings = next
+      if(next.replayDurationSeconds!==before.replayDurationSeconds){
         const seconds=recordingSettings.replayDurationSeconds
         void window.electronAPI?.clips?.nativeSetDuration?.(seconds).catch(()=>{})
         if(settings.separateApplications)void window.electronAPI?.clips?.setAudioHistory?.(Math.min(606,seconds+6)).catch(()=>{})
@@ -205,7 +219,20 @@ export function initClipEngine(){
   }))
   keep(window.electronAPI?.clips?.onHotkeyTriggered?.(event=>{const action=(event as {action?:string}).action;if(action===undefined||action==='replay')void triggerInstantClip()}))
   keep(window.electronAPI?.clips?.onAutoClipTriggered?.(event=>{const state=useClipStore.getState();if(state.settings.enabled&&state.settings.autoClipEnabled&&active)void triggerInstantClip({customTitle:`${event.title} (${event.game})`,customTags:['autoclip',event.game.toLowerCase(),event.eventType],isAutoClip:true})}))
-  keep(window.electronAPI?.onGameStarted?.(game=>{detectedGameName=game.name;const settings=useClipStore.getState().settings;if(settings.enabled&&(settings.autoStartOnGame!==false||wanted))void startReplayBuffer(true)}))
-  keep(window.electronAPI?.onGameStopped?.(()=>{detectedGameName=undefined;if(!useClipStore.getState().settings.screenRecordingOnAppStart)stopReplayBuffer()}))
+  const session = watchNativeGameSession(window.electronAPI, game => {
+    if (detectedGame?.name === game.name && detectedGame.startTime === game.startTime) return
+    detectedGame = game
+    if (settingsReady) startForCurrentSession()
+  }, reconcileOnly => {
+    if (reconcileOnly && !detectedGame) return
+    const { settings } = useClipStore.getState()
+    const before = recordingSettings ?? resolveGameClipSettings(settings, detectedGame, activeProfile())
+    detectedGame = undefined
+    if (!settings.screenRecordingOnAppStart) stopReplayBuffer()
+    else if (wanted && (['replayDurationSeconds', 'quality', 'fps', 'bitrate', 'captureMic'] as const).some(key => before[key] !== settings[key])) {
+      void startReplayBuffer(true)
+    }
+  })
+  keep(session.dispose)
   return disposeClipEngine
 }

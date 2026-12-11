@@ -28,6 +28,38 @@ test('calendar accepts only requested visible games, deduplicates and rejects un
   const games=parseCalendarItems({response:{store_items:rows}},new Map([[1,5],[2,1],[3,2],[5,4],[6,0],[7,6],[8,7]]),'en',now)
   assert.deepEqual(games.map(game=>game.steamId),[1,6]);assert.equal(games[1].headerImage,undefined)
 })
+test('only released calendar games show the current regional Steam offer or confirmed free status', () => {
+  const {parseCalendarItems} = loadTs()('src/services/releaseCalendar.ts')
+  const offer = { final_price_in_cents: '1499', original_price_in_cents: '1999', discount_pct: 25 }
+  const rows = [
+    item(1,{}, { best_purchase_option: offer, basic_info: { short_description: '<b>Localized game description</b>' } }),
+    item(2,{}, { is_free: true }),
+    item(3,{ is_coming_soon: true, coming_soon_display: 'date_full' }, { is_free: true, best_purchase_option: offer }),
+    item(4,{}, { best_purchase_option: { ...offer, hide_discount_pct_for_compliance: true } }),
+    item(5,{}, { best_purchase_option: { ...offer, final_price_in_cents: 'unknown' } }),
+  ]
+  const [sale,free,upcoming,hiddenDiscount,unknown] = parseCalendarItems({response:{store_items:rows}},new Map(rows.map(row=>[row.appid,row.appid])),'de',now)
+  assert.match(sale.priceFormatted,/14,99\s*€/)
+  assert.match(sale.initialPriceFormatted,/19,99\s*€/)
+  assert.equal(sale.discountPercent,25)
+  assert.equal(sale.shortDescription,'Localized game description')
+  assert.equal(free.isFree,true)
+  assert.equal(upcoming.isFree,false)
+  assert.equal(upcoming.priceFormatted,undefined)
+  assert.equal(hiddenDiscount.initialPriceFormatted,undefined)
+  assert.equal(unknown.priceFormatted,undefined)
+})
+test('calendar preview only resolves microtrailers belonging to the hovered game on the Steam video CDN', () => {
+  const {parseCalendarTrailers} = loadTs()('src/services/releaseCalendar.ts')
+  const dir = '42/12345/' + 'a'.repeat(40) + '/1766666666/'
+  const row = {appId:42,appid:42,visible:true,success:1,trailers:{highlights:[
+    {microtrailer:[{filename:'https://outside.example/microtrailer.mp4'},{filename:'99'+dir.slice(2)+'microtrailer.mp4'}]},
+    {microtrailer:[{filename:dir+'microtrailer.webm'},{filename:dir+'../microtrailer.mp4'}]},
+  ]}}
+  const body = {response:{store_items:[row]}}
+  assert.deepEqual(parseCalendarTrailers(body,42),[{url:'https://video.fastly.steamstatic.com/store_trailers/steam/apps/'+dir+'microtrailer.webm',type:'video/webm'}])
+  assert.deepEqual(parseCalendarTrailers(body,99),[])
+})
 test('calendar search extracts unique app IDs without trusting bundle IDs or rendering upstream markup',()=>{
   const {parseCalendarSearch}=loadTs()('src/services/releaseCalendar.ts')
   assert.deepEqual(parseCalendarSearch({success:1,results_html:'<a data-ds-appid="42" data-ds-itemkey="App_42"><script>evil()</script></a><a data-ds-appid="42" data-ds-itemkey="App_42"></a><a data-ds-appid="43,44" data-ds-itemkey="Bundle_8"></a><a data-ds-appid="0" data-ds-itemkey="App_0"></a>'}),[42])

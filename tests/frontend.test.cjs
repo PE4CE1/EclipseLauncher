@@ -426,7 +426,7 @@ test('controller iframe uses desktop asset protocol while retaining an opaque sa
 test('video player loads HLS only when required and cancels setup after unmount', async () => {
   const makeFixture = src => {
     const effects = []
-    const video = { canPlayType: () => '', pause() {}, load() {}, play: async () => {} }
+    const video = { canPlayType: () => '', pause() {}, load() {}, play: async () => {}, addEventListener() {}, removeEventListener() {} }
     let refs = 0
     let imports = 0
     let instances = 0
@@ -442,6 +442,7 @@ test('video player loads HLS only when required and cancels setup after unmount'
     const mocks = {
       '../../hooks/useTranslation': { useTranslation: () => ({ t: key => key, language: 'en', locale: 'en-US' }) },
       '../../hooks/useMediaCleanup': {useMediaCleanup(){}},
+      './CoverLoading': { CoverLoading: () => null },
       react: {
         useState: value => [typeof value === 'function' ? value() : value, () => {}],
         useRef: () => ({ current: refs++ === 0 ? video : null }),
@@ -470,103 +471,29 @@ test('video player loads HLS only when required and cancels setup after unmount'
   cleanupStreaming()
 })
 
-test('version ordering follows prerelease precedence and ignores build metadata', () => {
-  const { isNewerVersion } = loadTs('src/services/updateService.ts')
-  assert.equal(isNewerVersion('v1.3.3', '1.3.2'), true)
-  assert.equal(isNewerVersion('1.3.2', '1.3.2-beta.10'), true)
-  assert.equal(isNewerVersion('1.3.2-beta.10', '1.3.2-beta.2'), true)
-  assert.equal(isNewerVersion('1.3.2-beta', '1.3.2-alpha.99'), true)
-  assert.equal(isNewerVersion('1.3.2-alpha.2', '1.3.2-alpha'), true)
-  assert.equal(isNewerVersion('1.3.2-beta.10', '1.3.2'), false)
-  assert.equal(isNewerVersion('1.3.2+build.9', '1.3.2+build.1'), false)
-  assert.equal(isNewerVersion('1.03.3'), false)
-  assert.equal(isNewerVersion('1.3.3-beta.01'), false)
-  assert.equal(isNewerVersion('release-1.9.9'), false)
-})
-
-test('startup update checks respect disabled preference and share one check across callers', async () => {
-  const previousWindow = global.window
-  let nativeChecks = 0
-  let requests = 0
-  global.window = { electronAPI: { checkUpdate: async () => { nativeChecks++ } } }
-  try {
-    const { checkStartupUpdates } = loadTs('src/services/updateService.ts', {
-      './httpClient': { desktopFetch: async () => {
-        requests++
-        return { ok: true, json: async () => ({ tag_name: 'v2.0.4', assets: [] }) }
-      } },
-    })
-    assert.equal(await checkStartupUpdates(false), null)
-    assert.equal(nativeChecks, 0)
-    assert.equal(requests, 0)
-    const first = checkStartupUpdates(true)
-    const second = checkStartupUpdates(true)
-    assert.equal(first, second)
-    const release = await first
-    assert.equal(release.isNewer, true)
-    await checkStartupUpdates(true)
-    assert.equal(nativeChecks, 1)
-    assert.equal(requests, 1)
-  } finally { global.window = previousWindow }
-})
-
 test('application version has one SemVer source and a consistent patch display label',()=>{
   const packageVersion=require('../package.json').version,lock=require('../package-lock.json')
-  const {APP_VERSION,APP_DISPLAY_VERSION,isNewerVersion}=loadTs('src/services/updateService.ts',{'./httpClient':{desktopFetch(){throw Error('Version checks must not fetch')}}})
-  assert.equal(packageVersion,'2.0.3');assert.equal(lock.version,packageVersion);assert.equal(lock.packages[''].version,packageVersion)
+  const {APP_VERSION,APP_DISPLAY_VERSION}=loadTs('src/services/updateService.ts')
+  assert.equal(packageVersion,'2.0.8');assert.equal(lock.version,packageVersion);assert.equal(lock.packages[''].version,packageVersion)
   assert.equal(APP_VERSION,packageVersion);assert.equal(APP_DISPLAY_VERSION,packageVersion)
-  assert.equal(isNewerVersion('v1.3.2'),false);assert.equal(isNewerVersion('v2.0.0'),false)
-  assert.equal(isNewerVersion('v2.0.1'),false);assert.equal(isNewerVersion('v2.0.2'),false);assert.equal(isNewerVersion('v2.0.3'),false);assert.equal(isNewerVersion('v2.0.4'),true)
 })
 
-test('update timeout covers the response body and clears its deadline after completion', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const previousWarn = console.warn
-  console.warn = () => {}
-  let signal
-  try {
-    const { checkForAppUpdates } = loadTs('src/services/updateService.ts', {
-      './httpClient': { desktopFetch: async (_url, options) => {
-        signal = options.signal
-        return { ok: true, json: () => new Promise((_resolve, reject) => {
-          signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
-        }) }
-      } },
-    })
-    const pending = checkForAppUpdates()
-    await Promise.resolve()
-    t.mock.timers.tick(3999)
-    assert.equal(signal.aborted, false)
-    t.mock.timers.tick(1)
-    assert.equal(await pending, null)
-    assert.equal(signal.aborted, true)
-    const complete = loadTs('src/services/updateService.ts', {
-      './httpClient': { desktopFetch: async (_url, options) => {
-        signal = options.signal
-        return { ok: true, json: async () => ({ tag_name: 'v1.3.3', assets: [] }) }
-      } },
-    })
-    assert.equal((await complete.checkForAppUpdates()).version, '1.3.3')
-    t.mock.timers.tick(5000)
-    assert.equal(signal.aborted, false)
-  } finally { console.warn = previousWarn }
-})
-
-test('splash proceeds without native or HTTP update requests when auto checks are disabled', async t => {
+test('splash completes library startup independently of the update preference', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const previousWindow = global.window
   const effects = []
-  const updateCalls = []
   let scans = 0
   let finished = 0
-  const state = { settings: { autoCheckUpdates: false, autoScanSplash: true, scanUninstalledSteam: false }, scanMessage: '', updateSettings() {} }
+  let warms = 0
+  const state = { settings: { autoCheckUpdates: true, autoScanSplash: true, scanUninstalledSteam: false }, scanMessage: '', updateSettings() {} }
   const useGameStore = selector => selector(state)
   useGameStore.getState = () => state
-  global.window = { electronAPI: { checkUpdate() { assert.fail('Disabled auto updater was called') } } }
+  global.window = { electronAPI: { checkUpdate() { assert.fail('The splash must not check for or await updates') } } }
   try {
     const { SplashView } = loadTs('src/components/splash/SplashView.tsx', {
-      '../updates/UpdateCard': { UpdateCard: () => null },
       './LaunchOverlay': { useLaunchOverlay() {} },
+      '@tanstack/react-query': { useQueryClient: () => ({}) },
+      '../../services/homeStartupArtwork': { warmHomeStartup: async () => { warms++ } },
       '../library/LibraryView': { LibraryView: () => null },
       '../../services/startupLibrary': {
         prepareStartupLibrary: async options => {
@@ -579,7 +506,6 @@ test('splash proceeds without native or HTTP update requests when auto checks ar
       '../../store/gameStore': { useGameStore },
       '../../hooks/useScanner': { useScanner: () => ({ scan: async () => { scans++; return [] } }) },
       '../../hooks/useTranslation': { useTranslation: () => ({ language: 'en' }) },
-      '../../services/updateService': { APP_VERSION: '1.3.2', checkStartupUpdates: async enabled => { updateCalls.push(enabled); return null } },
     })
     SplashView({ onComplete: () => { finished++ } })
     effects.forEach(effect => effect())
@@ -589,8 +515,8 @@ test('splash proceeds without native or HTTP update requests when auto checks ar
     assert.equal(finished, 0)
     t.mock.timers.tick(1)
     await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(updateCalls, [false])
     assert.equal(scans, 1)
+    assert.equal(warms, 1)
     assert.equal(finished, 1)
   } finally { global.window = previousWindow }
 })

@@ -1,0 +1,184 @@
+.airplay-settings-card {
+  border: 1px solid #ffffff12;
+  border-radius: 12px;
+  background: #ffffff04;
+  color: #eee9e5;
+}
+.airplay-settings-card.settings-glass-card { padding: 0; }
+
+.airplay-settings-heading {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 13px;
+  text-align: left;
+  border-radius: inherit;
+  transition: background 150ms ease;
+}
+
+.airplay-settings-heading:hover { background: #ffffff06; }
+.airplay-settings-heading:focus-visible, .airplay-settings-card button:focus-visible, .airplay-player button:focus-visible {
+  outline: 2px solid #f0ad7b;
+  outline-offset: -2px;
+}
+
+.airplay-settings-icon {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  flex: none;
+  color: #b5aaa2;
+  border-radius: 8px;
+  background: #ffffff08;
+}
+.airplay-settings-icon[data-active="true"] { color: #f3b082; background: #ff9a5618; }
+.airplay-settings-label { flex: 1; min-width: 0; }
+.airplay-settings-label strong, .airplay-settings-label small { display: block; }
+.airplay-settings-label strong, .airplay-settings-connection strong { font-size: 13px; font-weight: 640; }
+.airplay-settings-label small { color: #a09994; font-size: 11px; margin-top: 2px; }
+.airplay-chevron { color: #ada6a0; flex: none; transition: transform 180ms ease; }
+.airplay-settings-heading[aria-expanded="true"] .airplay-chevron { transform: rotate(180deg); }
+
+.airplay-settings-body {
+  display: grid;
+  gap: 15px;
+  border-top: 1px solid #ffffff0c;
+  padding: 15px 16px 16px;
+}
+.airplay-settings-connection, .airplay-settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+.airplay-settings-connection p, .airplay-settings-footer p {
+  margin: 3px 0 0;
+  color: #a79e98;
+  font-size: 11px;
+  line-height: 1.55;
+}
+.airplay-settings-code { text-align: center; padding: 6px 12px; border-radius: 8px; background: #ff9e6112; }
+.airplay-settings-code small { display: block; color: #d6ad91; font-size: 10px; }
+.airplay-settings-code strong { color: #ffba8d; font-size: 18px; letter-spacing: .14em; font-variant-numeric: tabular-nums; user-select: text; }
+.airplay-preferences {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  border-block: 1px solid #ffffff0c;
+  padding: 13px 0;
+}
+.airplay-preferences:disabled { opacity: .54; }
+.airplay-preferences span { display: block; margin-bottom: 5px; color: #b3a9a3; font-size: 11px; }
+.airplay-options { display: inline-flex; gap: 2px; padding: 2px; border-radius: 6px; border: 1px solid #ffffff12; background: #07070742; }
+.airplay-options button, .airplay-primary, .airplay-secondary {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 5px;
+  padding: 6px 9px;
+  white-space: nowrap;
+}
+.airplay-options button { color: #a99f99; }
+.airplay-options button:hover:not(:disabled), .airplay-options button[aria-pressed="true"] { background: #332921; color: #ffd6b6; }
+.airplay-primary, .airplay-secondary { display: inline-flex; gap: 7px; align-items: center; }
+.airplay-primary { background: #e9aa7f; color: #1b120e; padding: 7px 10px; }
+.airplay-primary:hover:not(:disabled) { background: #ffc29a; }
+.airplay-primary:disabled { opacity: .45; }
+.airplay-secondary { color: #e5c2aa; background: #ffffff08; border: 1px solid #ffffff14; }
+.airplay-secondary:hover { background: #ffffff0e; }
+.airplay-settings-error { margin: 0; color: #ffad91; font-size: 12px; }
+
+.airplay-player { display: flex; position: fixed; inset: 0; flex-direction: column; background: #0d0d0f; color: #f0eae7; }
+.airplay-player-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 8px;
+  padding-left: 10px;
+  border-bottom: 1px solid #ffffff14;
+  background: #1b1717;
+  -webkit-app-region: drag;
+}
+.airplay-player-heading { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.airplay-player-heading svg { flex: none; color: #eeac82; }
+.airplay-player-heading > div { min-width: 0; }
+.airplay-player-heading strong, .airplay-player-heading small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.airplay-player-heading strong { font-size: 12px; font-weight: 650; }
+.airplay-player-heading small { font-size: 9px; color: #b9a99f; font-variant-numeric: tabular-nums; }
+.airplay-player-volume {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  -webkit-app-region: no-drag;
+}
+.airplay-volume-panel {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  overflow: hidden;
+  background: #211b19;
+  border: 1px solid #45352d;
+  border-top: 0;
+  -webkit-app-region: no-drag;
+}
+.airplay-volume-controls {
+  display: grid;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: center;
+  justify-items: center;
+  gap: 5px;
+  padding: 8px 0 7px;
+  animation: airplay-volume-drop 160ms cubic-bezier(.22, .75, .32, 1) both;
+}
+@keyframes airplay-volume-drop {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.airplay-volume-controls input {
+  appearance: none;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 26px;
+  height: 100%;
+  margin: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.airplay-volume-controls input::-webkit-slider-runnable-track {
+  width: 4px;
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(to top, #edac83 0 var(--airplay-volume), #55443b var(--airplay-volume) 100%);
+}
+.airplay-volume-controls input::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: #ffc298;
+}
+.airplay-volume-controls input:focus-visible { outline: 2px solid #f0ad7b; outline-offset: 2px; }
+.airplay-volume-controls span { color: #e6c3ae; font-size: 11px; font-variant-numeric: tabular-nums; }
+.airplay-player-actions { display: flex; flex: none; height: 100%; align-items: center; gap: var(--airplay-button-gap); -webkit-app-region: no-drag; }
+.airplay-player-actions button { display: grid; place-items: center; width: var(--airplay-button-width); height: var(--airplay-button-width); border-radius: 6px; color: #c9b9ae; }
+.airplay-player-actions button:disabled { opacity: .45; }
+.airplay-player-actions button:hover { background: #ffffff0e; color: white; }
+.airplay-player-actions button:is([aria-pressed="true"], [aria-expanded="true"]) { background: #ed9e6f19; color: #ffc49b; }
+.airplay-player-actions > button:last-child:hover { background: #9d3740; }
+.airplay-player-surface { flex: 1; display: grid; place-items: center; background: #09090a; }
+.airplay-player-surface p { font-size: 13px; color: #b9a99f; }
+@media (max-width: 330px) {
+  .airplay-player-heading small { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .airplay-settings-heading, .airplay-chevron { transition: none; }
+  .airplay-volume-controls { animation: none; }
+}

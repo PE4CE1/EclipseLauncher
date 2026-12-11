@@ -1,11 +1,12 @@
 import DOMPurify from 'dompurify'
-import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import { createPortal } from 'react-dom'
+import { useQuery } from '@tanstack/react-query'
 import {
   Check, Plus, Play, X, Loader2, Trash2, Download,
   Folder, Clock, Users, Tag, Star, Gamepad2, Monitor,
   Cpu, Globe, ExternalLink, ShieldCheck, CheckCircle2,
-  Layers, Sparkles, Flame, Trophy, ChevronLeft, Key, Newspaper
+  Layers, Sparkles, Flame, Trophy, ChevronLeft, Key, Newspaper, Map, Image as ImageIcon
 } from 'lucide-react'
 import {
   getCheapestKeyDeal,
@@ -43,9 +44,11 @@ import { useDownloadStore } from '../../store/downloadStore'
 import { DownloadOptionsModal } from '../downloads/DownloadOptionsModal'
 import { SmartImage } from './SmartImage'
 import { DecodedMediaImage } from './DecodedMediaImage'
+import { CoverLoading } from './CoverLoading'
 import { useTranslation } from '../../hooks/useTranslation'
 import { CustomVideoPlayer } from './CustomVideoPlayer'
 import { GameUpdates } from './GameUpdates'
+import { GameProfileSettings } from './GameProfileSettings'
 import steamLogoImg from '../../assets/steam-logo.png'
 import robloxLogoImg from '../../assets/Roblox-Logo-Icon.png'
 import robloxHeroImg from '../../assets/roblox/hero.png'
@@ -54,6 +57,10 @@ import { RobloxPopularGames } from '../roblox/RobloxPopularGames'
 import { RobloxPlaytimeStrip } from '../roblox/RobloxPlaytimeStrip'
 import type { LibraryGame } from '../../types/game'
 import '../layout/scene-motion.css'
+import { findWandMapGame } from '../../services/wandMaps'
+import { appDetailMedia, fetchSteamPreviewMedia, steamMediaSources, type GamePreviewMedia } from '../../services/steamPreviewMedia'
+
+const WandMapPreview = lazy(() => import('./WandMapsDialog').then(module => ({ default: module.WandMapPreview })))
 
 export function GameDetailModal() {
   const selectedGameId = useUIStore(state => state.selectedGameId)
@@ -62,10 +69,30 @@ export function GameDetailModal() {
   // Closing must remove every detail layer in this commit. Retaining an exit
   // frame lets Back/Escape flash the old game over the restored page.
   if (!isGameModalOpen || (!selectedGameId && !selectedGameName)) return null
-  return <div key={selectedGameId ?? selectedGameName}
+  return <div key={JSON.stringify([selectedGameId, selectedGameName])}
     className="launcher-page-surface absolute inset-0 z-40 flex flex-col bg-[#07080a] game-detail-modal-overlay text-white select-none overflow-hidden"
     >
     <GameDetailContent selectedGameId={selectedGameId} selectedGameName={selectedGameName} isGameModalOpen={isGameModalOpen} />
+  </div>
+}
+
+function PreviewImage({ sources, alt, thumbnail = false, onUnavailable }: {
+  sources: string[]; alt: string; thumbnail?: boolean; onUnavailable?: () => void
+}) {
+  const [failed, setFailed] = useState<string[]>([])
+  const [loaded, setLoaded] = useState<string>()
+  const source = sources.find(url => !failed.includes(url))
+  if (!source && thumbnail) return <div className="grid h-full w-full place-items-center text-white/25"><ImageIcon size={18} aria-hidden /></div>
+  return <div className="relative w-full h-full" aria-busy={loaded !== source}>
+    {!thumbnail && loaded !== source && <CoverLoading />}
+    {source && <img key={source} src={source} alt={alt} decoding="async" referrerPolicy="no-referrer"
+      loading={thumbnail ? 'lazy' : undefined}
+      className={`w-full h-full ${thumbnail ? 'object-cover' : 'object-contain transition-opacity duration-150'} ${loaded === source ? 'opacity-100' : 'opacity-0'}`}
+      onLoad={() => setLoaded(source)} onError={() => {
+        const attempted = [...failed, source]
+        setFailed(attempted)
+        if (sources.every(url => attempted.includes(url))) onUnavailable?.()
+      }} />}
   </div>
 }
 
@@ -77,35 +104,39 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
   const currency = useUIStore(state => state.currency)
   const toggleCurrency = useUIStore(state => state.toggleCurrency)
   const setIsLightboxOpen = useUIStore(state => state.setIsLightboxOpen)
-  const { library, addToLibrary, removeFromLibrary, installedGames, activeGame, stopPlaySession, settings } = useGameStore(useShallow(state => ({
+  const { library, addToLibrary, removeFromLibrary, installedGames, activeGame, stoppingGame, settings } = useGameStore(useShallow(state => ({
     library: state.library, addToLibrary: state.addToLibrary, removeFromLibrary: state.removeFromLibrary,
-    installedGames: state.installedGames, activeGame: state.activeGame, stopPlaySession: state.stopPlaySession, settings: state.settings,
+    installedGames: state.installedGames, activeGame: state.activeGame, stoppingGame: state.stoppingGame, settings: state.settings,
   })))
   const { sources } = useSourceStore()
-  const { launchGame } = useScanner()
+  const { launchGame, stopGame } = useScanner()
 
   const [isDownloadOptionsOpen, setIsDownloadOptionsOpen] = useState(false)
   const { t, language } = useTranslation()
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const [isKilling, setIsKilling] = useState(false)
   const [playerCount, setPlayerCount] = useState<number | null>(null)
   const [reviewsSummary, setReviewsSummary] = useState<SteamReviewSummary | null>(null)
   const [steamDBSummary, setSteamDBSummary] = useState<SteamDBSummary | null>(null)
   const [priceInfo, setPriceInfo] = useState<RealPriceInfo | null>(null)
-  const [selectedMediaIdx, setSelectedMediaIdx] = useState(0)
-  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
+  const [selectedMediaId, setSelectedMediaId] = useState<string>()
+  const [unavailableMedia, setUnavailableMedia] = useState<Set<string>>(() => new Set())
+  const [titleLookupFinished, setTitleLookupFinished] = useState(false)
+  const [lightboxMediaId, setLightboxMediaId] = useState<string>()
   const [updatesOpen, setUpdatesOpen] = useState(false)
   const closeUpdates = useCallback(() => setUpdatesOpen(false), [])
   const [reqTab, setReqTab] = useState<'minimum' | 'recommended'>('minimum')
   const [logoState, setLogoState] = useState<'loading' | 'loaded' | 'error' | 'text'>('loading')
   const [isDealsModalOpen, setIsDealsModalOpen] = useState(false)
+  const [openMapSlug, setOpenMapSlug] = useState<string>()
+  const mapTrigger = useRef<HTMLButtonElement>(null)
+  const mapContainer = useRef<HTMLDivElement>(null)
+  const mapWasOpen = useRef(false)
   const lightboxPanel = useRef<HTMLDivElement>(null)
-  useDialogFocus(lightboxPanel, () => setLightboxIndex(null), lightboxIndex !== null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
 
   const externalGame = getNonSteamGame(selectedGameName)
   const rawSteamId = !externalGame && selectedGameId && selectedGameId > 0 ? selectedGameId : null
-  const fallbackSteamId = !rawSteamId && selectedGameName ? (extractAppIdFromPlaceholder(selectedGameName) || getHardcodedSteamId(selectedGameName)) : null
+  const fallbackSteamId = !externalGame && !rawSteamId && selectedGameName ? (extractAppIdFromPlaceholder(selectedGameName) || getHardcodedSteamId(selectedGameName)) : null
   const steamId = rawSteamId || fallbackSteamId || null
   const knownName = steamId ? getKnownSteamGameName(steamId) : null
   const effectiveGameName = (selectedGameName && isPlaceholderAppName(selectedGameName, steamId || undefined) && knownName) ? knownName : selectedGameName
@@ -113,12 +144,38 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
   const isRoblox = steamId === 999001 || (steamId === 0 && effectiveGameName?.toLowerCase() === 'roblox') || (effectiveGameName?.toLowerCase() === 'roblox') || (selectedGameId === 999001)
   const steamLang = language === 'de' ? 'german' : 'english'
   const steamCc = currency === 'USD' ? 'US' : 'DE'
-  const { data: detail, isLoading } = useSteamGameDetail(isGameModalOpen ? steamId : null, steamLang, steamCc)
+  const { data: storeDetail, isLoading } = useSteamGameDetail(isGameModalOpen && !isRoblox ? steamId : null, steamLang, steamCc)
+  const detail = storeDetail?.steam_appid && storeDetail.steam_appid !== steamId ? null : storeDetail
+  const wandMapGame = settings.wandMapsEnabled !== false ? findWandMapGame(detail?.name || effectiveGameName || '', steamId) : undefined
+  const activeWandMap = wandMapGame && openMapSlug === wandMapGame.slug ? wandMapGame : undefined
+  const isMapOpen = !!activeWandMap
+  useLayoutEffect(() => {
+    if (scrollContainerRef.current) scrollContainerRef.current.inert = isMapOpen
+    if (isMapOpen && !mapContainer.current?.contains(document.activeElement)) mapContainer.current?.focus({ preventScroll: true })
+    if (!isMapOpen && mapWasOpen.current) mapTrigger.current?.focus({ preventScroll: true })
+    mapWasOpen.current = isMapOpen
+  }, [isMapOpen])
+  useLayoutEffect(() => {
+    if (!openMapSlug || isMapOpen) return
+    setOpenMapSlug(undefined)
+  }, [openMapSlug, isMapOpen])
+  useEffect(() => {
+    if (!isMapOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || useUIStore.getState().isBigPictureOpen || document.fullscreenElement || document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      setOpenMapSlug(undefined)
+    }
+    window.addEventListener('keydown', closeOnEscape, true)
+    return () => window.removeEventListener('keydown', closeOnEscape, true)
+  }, [isMapOpen])
   const isKeyforsteamEnabled = settings.keyforsteamEnabled !== false
   // Library ownership and a missing/zero store price must not hide the comparison.
   const canShowKeyforsteam = isKeyforsteamEnabled && !isRoblox && !externalGame && !!(detail?.name || effectiveGameName)
+  const publisherStore = externalGame?.freeToPlay === false ? externalGame.storeUrl : undefined
   const isFreeGame = Boolean(
-    isRoblox || externalGame ||
+    isRoblox || (externalGame && externalGame.freeToPlay !== false) ||
     isGameFreeToPlay(
       effectiveGameName || detail?.name,
       steamId,
@@ -133,23 +190,23 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
   // Auto-resolve missing steamId on the fly if opened without valid ID
   useEffect(() => {
     if (!isGameModalOpen) return
-    if (!steamId && effectiveGameName && !isRoblox) {
+    if (!steamId && effectiveGameName && !isRoblox && !externalGame) {
       let active = true
-      findSteamIdByName(effectiveGameName).then(resolved => {
+      findSteamIdByName(effectiveGameName, true).then(resolved => {
         const current = useUIStore.getState()
         if (active && current.isGameModalOpen && current.selectedGameId === selectedGameId && current.selectedGameName === selectedGameName && resolved && resolved > 0) {
           useUIStore.getState().openGameDetails(resolved, effectiveGameName)
         }
-      }).catch(() => {})
+      }).catch(() => {}).finally(() => { if (active) setTitleLookupFinished(true) })
       return () => { active = false }
     }
-  }, [steamId, effectiveGameName, isRoblox, isGameModalOpen, selectedGameId, selectedGameName])
+  }, [steamId, effectiveGameName, isRoblox, externalGame, isGameModalOpen, selectedGameId, selectedGameName])
 
   // Reset state and scroll position on game change or modal open
   useEffect(() => {
-    setSelectedMediaIdx(0)
+    setSelectedMediaId(undefined)
     setReqTab('minimum')
-    setLightboxIndex(null)
+    setLightboxMediaId(undefined)
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0
     }
@@ -163,11 +220,6 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
     return () => clearTimeout(timer)
   }, [steamId, isRoblox])
 
-  // Synchronize fullscreen lightbox state with global UIStore
-  useLayoutEffect(() => {
-    setIsLightboxOpen(lightboxIndex !== null || updatesOpen || isDealsModalOpen)
-  }, [lightboxIndex, updatesOpen, isDealsModalOpen, setIsLightboxOpen])
-  useEffect(() => () => setIsLightboxOpen(false), [setIsLightboxOpen])
 
   // Fetch SteamDB, Steam Insights & Real Pricing with All-Time Low
   useEffect(() => {
@@ -232,7 +284,7 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
     categories: [],
     supportedLanguages: '',
     priceOverview: undefined,
-    isFree: !!(isRoblox || externalGame),
+    isFree: !!(isRoblox || (externalGame && externalGame.freeToPlay !== false)),
     metacritic: undefined,
     platforms: { windows: true, mac: false, linux: false },
     achievements: null
@@ -243,84 +295,68 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
     return getDownloadsForGame(game.name)
   }, [game?.name, sources, isGameModalOpen])
 
-  const mediaItems = useMemo(() => {
-    const items: Array<{ type: 'video' | 'image'; url: string | string[]; thumb: string; id: string; name?: string }> = []
-    if (detail?.movies) {
-      detail.movies.forEach(m => {
-        const candidateUrls: string[] = [
-          m.hls_h264,
-          m.mp4?.max,
-          m.mp4?.['480'],
-          m.webm?.max,
-          m.webm?.['480'],
-          `https://cdn.akamai.steamstatic.com/steam/apps/${m.id}/movie_max.mp4`,
-          `https://steamcdn-a.akamaihd.net/steam/apps/${m.id}/movie_max.mp4`,
-          `https://cdn.cloudflare.steamstatic.com/steam/apps/${m.id}/movie_max.mp4`,
-        ].filter(Boolean) as string[]
+  const markMediaUnavailable = useCallback((id: string) => {
+    setUnavailableMedia(previous => previous.has(id) ? previous : new Set([...previous, id]))
+  }, [])
+  const detailMedia = useMemo(() => appDetailMedia(detail), [detail])
+  const appMedia = useMemo(() => detailMedia.filter(item => !unavailableMedia.has(item.id)), [detailMedia, unavailableMedia])
+  const hasTrailer = appMedia.some(item => item.type === 'video')
+  const hasScreenshot = appMedia.some(item => item.type === 'image')
+  const alternateMedia = useQuery({
+    queryKey: ['steam', 'preview-media', steamId, steamLang, steamCc],
+    queryFn: ({ signal }) => fetchSteamPreviewMedia(steamId!, steamLang, steamCc, signal),
+    enabled: !!steamId && !isRoblox && (!isLoading || !!detail) && (!hasTrailer || !hasScreenshot),
+    staleTime: 30 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+  const mediaPending = (isLoading && !detail) || alternateMedia.isLoading ||
+    (!steamId && !externalGame && !isRoblox && !!effectiveGameName && !titleLookupFinished)
+  const mediaItems = useMemo((): GamePreviewMedia[] => {
+    const additional = alternateMedia.data?.items.filter(item => !unavailableMedia.has(item.id) &&
+      (item.type === 'video' ? !hasTrailer : !hasScreenshot)) ?? []
+    const items = [...additional.filter(item => item.type === 'video'), ...appMedia, ...additional.filter(item => item.type === 'image')]
+    if (items.length || mediaPending || unavailableMedia.has('artwork') || isRoblox) return items
 
-        if (candidateUrls.length > 0) {
-          items.push({
-            type: 'video',
-            url: candidateUrls.length === 1 ? candidateUrls[0] : candidateUrls,
-            thumb: m.thumbnail,
-            id: `movie-${m.id}`,
-            name: m.name
-          })
-        }
-      })
-    }
-    if (detail?.screenshots) {
-      detail.screenshots.forEach(s => {
-        items.push({ type: 'image', url: s.path_full, thumb: s.path_thumbnail || s.path_full, id: `screen-${s.id}` })
-      })
-    }
+    const art = alternateMedia.data?.artwork
+    const publisher = externalGame && getNonSteamArtwork(externalGame.name)
+    const sources = [...new Set([publisher?.hero, externalGame?.hero, publisher?.poster].filter((url): url is string => !!url))]
+    sources.push(...steamMediaSources(art?.hero, art?.header, detail?.header_image, art?.poster))
+    return sources.length ? [{ type: 'image', id: 'artwork', sources, thumbnails: sources }] : []
+  }, [alternateMedia.data, appMedia, detail?.header_image, externalGame, hasScreenshot, hasTrailer, isRoblox, mediaPending, unavailableMedia])
 
-    // Fallback: If no screenshots/videos are available yet for a valid Steam game, supply hero & header
-    if (items.length === 0 && externalGame) {
-      const image = getNonSteamArtwork(externalGame.name)?.hero || externalGame.hero
-      items.push({ type: 'image', url: image, thumb: image, id: `publisher-${externalGame.id}`, name: externalGame.name })
-    }
-    if (items.length === 0 && steamId && steamId !== 999001) {
-      items.push({
-        type: 'image',
-        url: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_hero.jpg`,
-        thumb: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/header.jpg`,
-        id: `hero-${steamId}`,
-        name: (game?.name || effectiveGameName) || undefined
-      })
-      items.push({
-        type: 'image',
-        url: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/header.jpg`,
-        thumb: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/header.jpg`,
-        id: `header-${steamId}`,
-        name: (game?.name || effectiveGameName) || undefined
-      })
-    }
-
-    return items
-  }, [detail, steamId, game?.name, effectiveGameName, externalGame])
-
-  const safeMediaIdx = (selectedMediaIdx >= 0 && selectedMediaIdx < mediaItems.length) ? selectedMediaIdx : 0
+  const safeMediaIdx = Math.max(0, mediaItems.findIndex(item => item.id === selectedMediaId))
   const activeMedia = mediaItems[safeMediaIdx]
+  const lightboxIndex = Math.max(0, mediaItems.findIndex(item => item.id === lightboxMediaId))
+  const lightboxMedia = lightboxMediaId ? mediaItems[lightboxIndex] : undefined
+  const closeLightbox = useCallback(() => setLightboxMediaId(undefined), [])
+  useDialogFocus(lightboxPanel, closeLightbox, !!lightboxMedia)
+  useLayoutEffect(() => {
+    setIsLightboxOpen(!!lightboxMedia || updatesOpen || isDealsModalOpen)
+  }, [lightboxMedia, updatesOpen, isDealsModalOpen, setIsLightboxOpen])
+  useEffect(() => () => setIsLightboxOpen(false), [setIsLightboxOpen])
+  useEffect(() => {
+    if (lightboxMediaId && !lightboxMedia) closeLightbox()
+  }, [closeLightbox, lightboxMedia, lightboxMediaId])
 
   // Keyboard navigation inside lightbox (Escape, ArrowLeft, ArrowRight)
   useEffect(() => {
-    if (lightboxIndex === null) return
+    if (!lightboxMedia) return
     const handleKeyDown = (e: KeyboardEvent) => {
       if (document.fullscreenElement) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        setLightboxIndex(null)
+        closeLightbox()
       } else if (e.key === 'ArrowLeft') {
-        setLightboxIndex((prev) => (prev !== null ? (prev - 1 + mediaItems.length) % mediaItems.length : null))
+        setLightboxMediaId(mediaItems[(lightboxIndex - 1 + mediaItems.length) % mediaItems.length].id)
       } else if (e.key === 'ArrowRight') {
-        setLightboxIndex((prev) => (prev !== null ? (prev + 1) % mediaItems.length : null))
+        setLightboxMediaId(mediaItems[(lightboxIndex + 1) % mediaItems.length].id)
       }
     }
     window.addEventListener('keydown', handleKeyDown, { capture: true })
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true })
-  }, [lightboxIndex, mediaItems.length])
+  }, [closeLightbox, lightboxIndex, lightboxMedia, mediaItems])
 
   const normalize = (str?: string) => str?.toLowerCase().replace(/[^a-z0-9]/g, '') || ''
 
@@ -390,11 +426,7 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
       ? (language === 'de' ? `${totalPlaytimeMins} Min. gespielt` : `${totalPlaytimeMins} mins played`) 
       : (language === 'de' ? '0 Min. gespielt' : '0 mins played')
 
-  useEffect(() => {
-    if (!isCurrentlyPlaying && isKilling) {
-      setIsKilling(false)
-    }
-  }, [isCurrentlyPlaying, isKilling])
+  const isKilling = isCurrentlyPlaying && stoppingGame === activeGame?.name
 
   function handleLibraryToggle() {
     if (!game) return
@@ -581,7 +613,7 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
   return (
     <>
           {/* Main Full-Width Scrollable Canvas (Top Bar removed as requested) */}
-          <div ref={scrollContainerRef} className="game-detail-scroll flex-1 overflow-y-auto overflow-x-hidden flex flex-col">
+          <div ref={scrollContainerRef} className={`game-detail-scroll flex-1 overflow-y-auto overflow-x-hidden flex flex-col${isMapOpen ? ' invisible' : ''}`}>
             
             {/* Cinematic Hero Backdrop */}
             <div className="game-detail-hero relative w-full h-[52vh] min-h-[360px] max-h-[520px] flex-shrink-0 overflow-hidden bg-[#07080a]">
@@ -589,7 +621,8 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
               <SmartImage 
                 key={steamId || selectedGameName}
                 appId={steamId ?? undefined} 
-                type="hero" 
+                type="hero"
+                resolveSteamArtwork
                 alt={game?.name ?? 'Cover'} 
                 className="w-full h-full object-cover object-center scale-100 filter brightness-100 contrast-105 transition-all duration-500" 
                 fallbackScreenshotUrl={detail?.screenshots?.[0]?.path_full || (detail as any)?.background_raw || (detail as any)?.background}
@@ -735,6 +768,10 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
                       </>
                     )}
 
+                    {wandMapGame && <button type="button" className="game-quick-link" data-wand-map-trigger ref={mapTrigger} onClick={() => setOpenMapSlug(wandMapGame.slug)}>
+                      <Map size={13} /><span>{language === 'de' ? 'Karte öffnen' : 'Open map'}</span>
+                    </button>}
+
                     {canShowKeyforsteam && (
                       <button
                         data-deals-trigger
@@ -845,23 +882,9 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
 
                       {!showDeleteConfirm && (
                         <button
-                          onClick={async () => {
-                            if (isKilling) return
-                            if (isCurrentlyPlaying) {
-                              setIsKilling(true)
-                              try {
-                                if (window.electronAPI?.stopGame) {
-                                  await window.electronAPI.stopGame()
-                                }
-                              } catch (e) {
-                                console.error('Stop game error:', e)
-                              } finally {
-                                stopPlaySession()
-                                setIsKilling(false)
-                              }
-                            } else {
-                              launchGame(installed.launchUrl, installed.name)
-                            }
+                          onClick={() => {
+                            if (isCurrentlyPlaying) void stopGame(activeGame)
+                            else void launchGame(installed.launchUrl, installed.name)
                           }}
                           disabled={isKilling}
                           className={`h-10 px-6 rounded-xl text-xs font-extrabold shadow-xl transition-all flex items-center justify-center gap-2.5 flex-shrink-0 whitespace-nowrap ${
@@ -877,7 +900,7 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
                           {isKilling ? (
                             <>
                               <Loader2 size={14} className="animate-spin text-white/50" />
-                              <span>{t('uiStopping')}</span>
+                              <span>{t('uiCancelling')}</span>
                             </>
                           ) : isCurrentlyPlaying ? (
                             <>
@@ -966,6 +989,10 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
               </div>
             </div>
 
+            {(installed || isInLibrary) && (installed?.name || game?.name) && <div className="w-full px-6 md:px-10 xl:px-14 pt-2">
+              <GameProfileSettings name={installed?.name || game!.name} de={language === 'de'} />
+            </div>}
+
             {/* Unified Sleek Stats Strip or Roblox Codes Hub & Minimalist Playtime Strip */}
             {isRoblox ? (
               <>
@@ -976,7 +1003,7 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
               </>
             ) : (
               <div className="w-full px-6 md:px-10 xl:px-14 py-4">
-                <div className="launcher-card bg-[var(--launcher-card,#0b0c10cc)] backdrop-blur-md border border-white/[0.06] rounded-2xl p-4 md:p-5 grid grid-cols-2 lg:grid-cols-4 gap-6 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.06]">
+                <div className="launcher-card game-detail-panel rounded-2xl p-4 md:p-5 grid grid-cols-2 lg:grid-cols-4 gap-6 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.06]">
                   
                   {/* 1. Players Now */}
                   <div className="pt-3 lg:pt-0 lg:px-4 first:pt-0 first:px-0">
@@ -1045,7 +1072,10 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
                     {/* Current Price & Strikethrough if on sale */}
                     <div className="flex items-baseline gap-2">
                       <div className="text-xl font-black text-white tracking-tight truncate">
-                        {isFreeGame
+                        {publisherStore ? <button type="button" className="text-sm text-[var(--eclipse-accent)] hover:underline"
+                          onClick={() => void window.electronAPI?.openUrl?.(publisherStore)}>
+                          {language === 'de' ? 'Offizieller Store' : 'Official store'}
+                        </button> : isFreeGame
                           ? t('freeToPlay')
                           : (priceInfo && priceInfo.finalPrice > 0 && priceInfo.finalFormatted
                               ? priceInfo.finalFormatted
@@ -1061,7 +1091,7 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
                     </div>
 
                     {/* Real All-Time Low */}
-                    <div className="text-[11px] text-white/40 mt-0.5 truncate">
+                    {!publisherStore && <div className="text-[11px] text-white/40 mt-0.5 truncate">
                       {isFreeGame ? (
                         <span className="text-emerald-400/80 font-medium">{t('freeToPlay')}</span>
                       ) : (
@@ -1080,7 +1110,7 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
                           <span className="text-white/30">{language === 'de' ? 'Niedrigster getrackter Preis' : 'Lowest tracked price'}</span>
                         )
                       )}
-                    </div>
+                    </div>}
                   </div>
 
                   {/* 4. Features */}
@@ -1111,54 +1141,53 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
             {isRoblox ? (
               <RobloxPopularGames />
             ) : (
-              mediaItems.length > 0 && (
+              (mediaItems.length > 0 || mediaPending) && (
                 <div className="w-full px-6 md:px-10 xl:px-14 py-4">
                   <div className="flex items-center justify-between mb-3">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-white/40 flex items-center gap-2">
                       <Layers size={13} />
-                      <span>{t('mediaAndTrailers')} ({mediaItems.length})</span>
+                      <span>{t('mediaAndTrailers')}{mediaItems.length ? ' (' + mediaItems.length + ')' : ''}</span>
                     </h3>
-                    <span className="text-xs text-white/30">{t('clickToExpand')}</span>
+                    {activeMedia && <span className="text-xs text-white/30">{t('clickToExpand')}</span>}
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
                     
                     {/* Left (Col 8/9): 16:9 Cinema Viewport with Ambient Glow Blur */}
                     <div 
-                      onClick={() => setLightboxIndex(safeMediaIdx)}
+                      onClick={activeMedia ? () => setLightboxMediaId(activeMedia.id) : undefined}
                       className="lg:col-span-8 xl:col-span-9 aspect-video w-full rounded-2xl overflow-hidden border border-white/[0.08] bg-black relative group cursor-pointer shadow-2xl flex items-center justify-center"
                     >
                       {/* Ambient Glow Blur Backdrop of current media */}
-                      {activeMedia && (
+                      {activeMedia?.thumbnails[0] && (
                         <div 
                           className="absolute inset-0 bg-cover bg-center filter blur-3xl opacity-35 scale-125 pointer-events-none transform-gpu"
-                          style={{ backgroundImage: `url(${activeMedia.thumb})` }}
+                          style={{ backgroundImage: `url("${activeMedia.thumbnails[0]}")` }}
                         />
                       )}
                       <div className="absolute inset-0 bg-black/40 pointer-events-none" />
 
                       {/* Foreground Video or Image */}
                       <div className="relative z-10 w-full h-full flex items-center justify-center">
-                        {activeMedia?.type === 'video' ? (
-                          <CustomVideoPlayer 
-                            src={activeMedia.url}
-                            poster={activeMedia.thumb}
-                            suspended={lightboxIndex !== null || updatesOpen || isDealsModalOpen}
+                        {!activeMedia ? (
+                          <div className="absolute inset-0" role="status" aria-label={t('loading')}><CoverLoading /></div>
+                        ) : activeMedia.type === 'video' ? (
+                          <CustomVideoPlayer
+                            key={activeMedia.id}
+                            src={activeMedia.sources}
+                            poster={activeMedia.thumbnails[0]}
+                            suspended={!!lightboxMedia || updatesOpen || isDealsModalOpen || isMapOpen}
+                            onUnavailable={() => markMediaUnavailable(activeMedia.id)}
                           />
                         ) : (
-                          <img 
-                            src={Array.isArray(activeMedia?.url) ? (activeMedia?.url as string[])[0] : (activeMedia?.url || activeMedia?.thumb)}
-                            alt={t('uiFeaturedScreenshot')}
-                            className="w-full h-full object-contain"
-                            referrerPolicy="no-referrer"
-                            loading="lazy"
-                          />
+                          <PreviewImage key={activeMedia.id} sources={activeMedia.sources} alt={t('uiFeaturedScreenshot')}
+                            onUnavailable={() => markMediaUnavailable(activeMedia.id)} />
                         )}
                       </div>
 
-                      <button data-media-expand onClick={event => { event.stopPropagation(); setLightboxIndex(safeMediaIdx) }} className="absolute top-4 right-4 px-3 py-1.5 rounded-lg bg-black/60 backdrop-blur-md border border-white/10 text-xs font-semibold text-white/80 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity z-20">
+                      {activeMedia && <button data-media-expand onClick={event => { event.stopPropagation(); setLightboxMediaId(activeMedia.id) }} className="absolute top-4 right-4 px-3 py-1.5 rounded-lg bg-black/60 backdrop-blur-md border border-white/10 text-xs font-semibold text-white/80 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity z-20">
                         {t('clickToExpand')}
-                      </button>
+                      </button>}
                     </div>
 
                     {/* Right (Col 4/3): Thumbnails List (Bounded to exact height of left video, never overflows) */}
@@ -1168,20 +1197,16 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
                           <button
                             key={item.id}
                             data-media-index={idx}
-                            onClick={() => setSelectedMediaIdx(idx)}
+                            aria-label={item.name || `${t('uiFeaturedScreenshot')} ${idx + 1}`}
+                            onClick={() => setSelectedMediaId(item.id)}
                             className={`relative flex-shrink-0 w-36 lg:w-full aspect-video rounded-xl overflow-hidden border transition-all text-left bg-black group ${
                               safeMediaIdx === idx
                                 ? 'border-white ring-2 ring-white/30 scale-[0.99]' 
                                 : 'border-white/[0.06] opacity-50 hover:opacity-100'
                             }`}
                           >
-                            <img 
-                              src={item.thumb} 
-                              alt={`Media ${idx}`} 
-                              className="w-full h-full object-cover" 
-                              referrerPolicy="no-referrer"
-                              loading="lazy"
-                            />
+                            <PreviewImage sources={item.thumbnails} alt="" thumbnail
+                              onUnavailable={item.type === 'image' ? () => markMediaUnavailable(item.id) : undefined} />
                             {item.type === 'video' && (
                               <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
                                 <div className="w-7 h-7 rounded-full bg-black/60 border border-white/20 flex items-center justify-center text-white">
@@ -1412,7 +1437,7 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
           {/* Fullscreen Lightbox Overlay with Ambient Glow Blur Background (Rendered in Portal at Highest Z-Index) */}
           {createPortal(
             <>
-              {lightboxIndex !== null && (
+              {lightboxMedia && (
                 <div
                   ref={lightboxPanel}
                   data-game-lightbox
@@ -1420,7 +1445,7 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
                   aria-modal="true"
                   aria-label={t('uiFullscreenView')}
                   className="fixed inset-0 z-[99999] bg-[#070709] flex flex-col items-center justify-center p-6 select-none overflow-hidden"
-                  onClick={() => setLightboxIndex(null)}
+                  onClick={closeLightbox}
                 >
                   {/* Dedicated Close Button in Top-Right */}
                   <div className="absolute top-5 right-6 z-30 flex items-center gap-3">
@@ -1429,7 +1454,7 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
                       data-lightbox-close data-dialog-close
                       onClick={(e) => {
                         e.stopPropagation()
-                        setLightboxIndex(null)
+                        closeLightbox()
                       }}
                       className="w-10 h-10 rounded-full bg-black/70 hover:bg-white/20 border border-white/20 text-white/80 hover:text-white flex items-center justify-center transition-all shadow-2xl"
                       title={t('uiCloseFullscreen')}
@@ -1439,17 +1464,19 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
                   </div>
 
                   <div className="relative z-10 flex-1 w-full max-w-7xl flex items-center justify-center min-h-0 pb-20">
-                    {mediaItems[lightboxIndex]?.type === 'video' ? (
+                    {lightboxMedia.type === 'video' ? (
                       <div className="w-full max-w-6xl aspect-video rounded-2xl overflow-hidden shadow-2xl bg-black border border-white/15" onClick={e => e.stopPropagation()}>
-                        <CustomVideoPlayer 
-                          src={mediaItems[lightboxIndex].url}
-                          poster={mediaItems[lightboxIndex].thumb}
+                        <CustomVideoPlayer
+                          key={lightboxMedia.id}
+                          src={lightboxMedia.sources}
+                          poster={lightboxMedia.thumbnails[0]}
+                          onUnavailable={() => markMediaUnavailable(lightboxMedia.id)}
                         />
                       </div>
                     ) : (
                       <DecodedMediaImage
-                        src={Array.isArray(mediaItems[lightboxIndex]?.url) ? (mediaItems[lightboxIndex]?.url as string[])[0] : (mediaItems[lightboxIndex]?.url || mediaItems[lightboxIndex]?.thumb)} 
-                        preview={mediaItems[lightboxIndex]?.thumb}
+                        sources={lightboxMedia.sources}
+                        onUnavailable={() => markMediaUnavailable(lightboxMedia.id)}
                         alt={t('uiFullscreenView')}
                         className="max-w-full max-h-full rounded-2xl shadow-2xl object-contain bg-black/80 border border-white/15"
                       />
@@ -1459,14 +1486,14 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
                       <>
                         <button 
                           data-lightbox-previous
-                          onClick={(e) => { e.stopPropagation(); setLightboxIndex((lightboxIndex - 1 + mediaItems.length) % mediaItems.length) }}
+                          onClick={(e) => { e.stopPropagation(); setLightboxMediaId(mediaItems[(lightboxIndex - 1 + mediaItems.length) % mediaItems.length].id) }}
                           className="absolute left-4 md:left-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-black/70 hover:bg-white/20 text-white flex items-center justify-center transition-all border border-white/20 shadow-2xl"
                         >
                           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6"/></svg>
                         </button>
                         <button 
                           data-lightbox-next
-                          onClick={(e) => { e.stopPropagation(); setLightboxIndex((lightboxIndex + 1) % mediaItems.length) }}
+                          onClick={(e) => { e.stopPropagation(); setLightboxMediaId(mediaItems[(lightboxIndex + 1) % mediaItems.length].id) }}
                           className="absolute right-4 md:right-6 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-black/70 hover:bg-white/20 text-white flex items-center justify-center transition-all border border-white/20 shadow-2xl"
                         >
                           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m9 18 6-6-6-6"/></svg>
@@ -1482,14 +1509,16 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
                         {mediaItems.map((item, idx) => (
                           <button
                             key={item.id}
-                            onClick={() => setLightboxIndex(idx)}
+                            onClick={() => setLightboxMediaId(item.id)}
+                            aria-label={item.name || `${t('uiFeaturedScreenshot')} ${idx + 1}`}
                             className={`relative flex-shrink-0 w-24 aspect-video rounded-lg overflow-hidden snap-center transition-all bg-black ${
                               idx === lightboxIndex 
                                 ? 'border-2 border-white scale-105 shadow-xl' 
                                 : 'border border-white/10 opacity-40 hover:opacity-100'
                             }`}
                           >
-                            <img src={item.thumb} alt={`Thumbnail ${idx}`} className="w-full h-full object-cover" />
+                            <PreviewImage sources={item.thumbnails} alt="" thumbnail
+                              onUnavailable={item.type === 'image' ? () => markMediaUnavailable(item.id) : undefined} />
                           </button>
                         ))}
                       </div>
@@ -1510,6 +1539,11 @@ function GameDetailContent({ selectedGameId, selectedGameName, isGameModalOpen }
             currency={currency}
             region="de"
           />
+          {activeWandMap && <div ref={mapContainer} tabIndex={-1} className="absolute inset-x-0 bottom-0 top-16 outline-none">
+            <Suspense fallback={<p className="p-5 text-sm text-white/70" role="status">{language === 'de' ? 'Karten werden geladen …' : 'Loading maps…'}</p>}>
+              <WandMapPreview game={activeWandMap} de={language === 'de'} onClose={() => setOpenMapSlug(undefined)} />
+            </Suspense>
+          </div>}
 
     </>
   )

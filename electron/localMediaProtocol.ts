@@ -23,10 +23,21 @@ export async function serveLocalMedia(request: Request, directories: string[]): 
     const file = await fs.promises.realpath(resolved)
     const roots = await Promise.all(directories.map(root => fs.promises.realpath(root).catch(() => root)))
     if (!resolveLocalMediaPath(`local-media://file/${encodeURIComponent(file)}`, roots)) return new Response(null, { status: 404 })
+    const mime = ({ mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', m4a: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' } as Record<string, string>)[file.split('.').pop()!.toLowerCase()] || 'application/octet-stream'
+    return await streamMediaFile(request, file, mime)
+  } catch { return new Response(null, { status: 404 }) }
+}
+
+export async function streamMediaFile(request: Request, file: string, mime: string, extraHeaders?: HeadersInit): Promise<Response> {
+  if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 })
+  try {
     const stat = await fs.promises.stat(file)
     if (!stat.isFile()) return new Response(null, { status: 404 })
-    const mime = ({ mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', m4a: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' } as Record<string, string>)[file.split('.').pop()!.toLowerCase()] || 'application/octet-stream'
-    const headers = new Headers({ 'Content-Type': mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff' })
+    const headers = new Headers(extraHeaders)
+    headers.set('Content-Type', mime)
+    headers.set('Accept-Ranges', 'bytes')
+    headers.set('Cache-Control', 'private, no-cache')
+    headers.set('X-Content-Type-Options', 'nosniff')
     let range
     try { range = mediaByteRange(request.headers.get('Range'), stat.size) }
     catch { headers.set('Content-Range', `bytes */${stat.size}`); return new Response(null, { status: 416, headers }) }

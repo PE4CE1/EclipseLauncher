@@ -27,6 +27,30 @@
 /* Feather the glass surface, never the controls or their focus outlines. */
 .clip-library-toolbar::before { content:''; position:absolute; z-index:-1; inset:-10px -32px -18px; pointer-events:none; background:rgb(12 13 15/.8); backdrop-filter:blur(16px); mask-image:linear-gradient(90deg,transparent,#000 32px,#000 calc(100% - 32px),transparent),linear-gradient(#0000,#000 10px,#000 calc(100% - 25px),#0000); mask-composite:intersect; }
 .clip-library-toolbar::after { content:''; position:absolute; bottom:0; left:0; right:0; height:1px; background:linear-gradient(90deg,transparent,#ffffff0c 12%,#ffffff0c 88%,transparent); pointer-events:none; }
+.clip-library-select-toggle { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:34px; padding:0 9px; border:1px solid #ffffff15; border-radius:5px; background:#111215; color:#d2c7bf; font-size:11px; white-space:nowrap; }
+.clip-library-select-toggle:is(:hover,[aria-pressed=true],[aria-expanded=true],[data-selecting]) { border-color:#c896695c; background:#251e1a; }
+.clip-cleanup-trigger>svg:last-child{color:#a68d7b;transition:transform 160ms ease}.clip-cleanup-trigger[aria-expanded=true]>svg:last-child{transform:rotate(180deg)}
+.clip-cleanup-count{padding:1px 5px;border-radius:4px;background:#c8966924;color:#e9bf9c;font-variant-numeric:tabular-nums}
+.clip-cleanup-menu{position:fixed;z-index:2050;overflow:auto;overscroll-behavior:contain;padding:10px;font-size:11px;color:#d4c7bd;transform-origin:top right}
+.app-dropdown-surface.clip-cleanup-menu[data-above]{--select-shift:5px;transform-origin:bottom right}
+.clip-cleanup-menu button{border-radius:5px;cursor:pointer}.clip-cleanup-menu button:disabled{opacity:.4;cursor:default}.clip-cleanup-menu button:focus-visible{outline:1px solid #dbad80;outline-offset:1px}
+.clip-cleanup-age{padding:2px 2px 10px}.clip-cleanup-age>span{display:block;margin-bottom:7px;color:#b2a49b;font-size:10px}
+.clip-cleanup-age>div{display:flex;gap:4px;flex-wrap:wrap}.clip-cleanup-age button{padding:5px 7px;border:1px solid #ffffff10;color:#bdb0a8;white-space:nowrap}
+.clip-cleanup-age button:not(:disabled):hover,.clip-cleanup-age button[aria-pressed=true]{background:#c08f6621;color:#edc39f;border-color:#c08f6647}
+.clip-cleanup-actions{display:grid;padding:5px 0;border-block:1px solid #ffffff0d}.clip-cleanup-actions button{display:flex;align-items:center;gap:8px;min-height:32px;padding:5px 6px;text-align:left}
+.clip-cleanup-actions button:not(:disabled):hover,.clip-cleanup-done:not(:disabled):hover{background:#ffffff0b;color:#f3dfcd}
+.clip-cleanup-footer{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding-top:8px}.clip-cleanup-footer>span{flex:1;color:#b1a198;font-variant-numeric:tabular-nums}
+.clip-cleanup-footer button{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:0 7px}.clip-cleanup-done{color:#b7a69b}
+.clip-cleanup-delete{border:1px solid #cb605350;color:#ffc3b9;background:#391f20}.clip-cleanup-delete:not(:disabled):hover{background:#532927}
+@media(prefers-reduced-motion:reduce){.clip-cleanup-trigger>svg:last-child{transition:none}}
+.clip-library-checkbox { display:grid; place-items:center; position:absolute; left:9px; top:9px; width:23px; height:23px; border:1px solid #ffffff70; border-radius:5px; background:#101012eb; color:#17110c; }
+.clip-library-checkbox[data-protected] { color:#edbd88; border-color:#e3a77255; }
+.clip-library-protect { position:absolute; top:9px; left:9px; display:grid; place-items:center; width:28px; height:27px; border:1px solid #ffffff20; border-radius:5px; color:#d7c9ba; background:#121315ed; opacity:0; }
+.clip-library-card:hover .clip-library-protect,.clip-library-protect:focus-visible,.clip-library-protect[aria-pressed=true] { opacity:1; }
+.clip-library-protect[aria-pressed=true] { color:#edbd88; border-color:#e3a77255; }
+.clip-library-protect:hover { background:#34281d; }
+.clip-library-card[data-selected] .clip-library-checkbox { border-color:#e3a772; background:#e3a772; }
+.clip-library-card[data-selected] .clip-library-preview { box-shadow:inset 0 0 0 2px #e3a772; outline:2px solid #e3a772; outline-offset:-2px; }
 .launcher-shell[data-unfocused] .clip-library-toolbar::before { backdrop-filter:none; background:rgb(12 13 15/.96); }
 .clip-library-search { display:flex; align-items:center; gap:9px; width:260px; min-width:140px; height:34px; padding:0 10px; border:1px solid #ffffff10; border-radius:5px; background:#ffffff03; color:#74747c; }
 .clip-library-search:focus-within { border-color:#ffffff30; }

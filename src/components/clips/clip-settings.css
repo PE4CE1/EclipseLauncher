@@ -2,7 +2,7 @@
 .clip-settings { container:clip-settings / inline-size; height:100%; display:flex; flex-direction:column; min-height:0; color:#d2d2d8; }
 .clip-settings button,.clip-settings :is(select,.app-select-trigger) { cursor:pointer; }
 .clip-settings button:disabled,.clip-settings input:disabled { opacity:.4; cursor:default; }
-.clip-settings :is(button,input,:is(select,.app-select-trigger)):focus-visible { outline:2px solid #d99d69; outline-offset:3px; }
+.clip-settings :is(button,input,:is(select,.app-select-trigger)):focus-visible { outline:2px solid var(--eclipse-accent, #d99d69); outline-offset:3px; }
 .clip-settings-header { display:flex; align-items:flex-end; justify-content:space-between; gap:20px; flex-shrink:0; position:relative; padding:26px 32px 23px; }
 .clip-settings-header::after { content:''; position:absolute; bottom:0; left:24px; right:24px; height:1px; background:linear-gradient(90deg,transparent,#ffffff10 10%,#ffffff10 90%,transparent); }
 .clip-settings-back { display:flex; align-items:center; gap:7px; color:#85858e; font-size:11px; margin-bottom:13px; }
@@ -16,8 +16,8 @@
 .clip-settings-nav button>svg { flex-shrink:0; color:#777781; }
 .clip-settings-nav button:hover { color:#d2d2d9; background:#ffffff04; }
 .clip-settings-nav button[aria-current] { color:#e0e0e5; background:#ffffff07; }
-.clip-settings-nav button[aria-current]::before { content:''; position:absolute; top:11px; bottom:11px; left:-5px; width:2px; border-radius:2px; background:#bb926e; }
-.clip-settings-nav button[aria-current]>svg { color:#c8b6a4; }
+.clip-settings-nav button[aria-current]::before { content:''; position:absolute; top:11px; bottom:11px; left:-5px; width:2px; border-radius:2px; background:var(--eclipse-accent, #bb926e); }
+.clip-settings-nav button[aria-current]>svg { color:var(--eclipse-highlight, #c8b6a4); }
 .clip-settings-nav>p { display:flex; flex-direction:column; gap:5px; padding:0 10px; color:#64646f; font-size:10px; font-variant-numeric:tabular-nums; }
 .clip-settings-nav>p>span { color:#52525b; }
 .clip-settings-content { container:clip-settings-content / inline-size; overflow-y:auto; min-width:0; min-height:0; padding:27px 34px 50px; }
@@ -51,12 +51,12 @@
 .clip-settings-select :is(select,.app-select-trigger) optgroup { color:#aaaab6; background:#202024; }
 .clip-settings-select>svg { position:absolute; right:10px; top:11px; pointer-events:none; color:#777782; }
 .clip-settings-range { display:flex; align-items:center; gap:14px; width:230px; max-width:100%; }
-.clip-settings-range input { width:100%; min-width:0; height:3px; accent-color:#c4a384; cursor:pointer; }
+.clip-settings-range input { width:100%; min-width:0; height:3px; accent-color:var(--eclipse-accent, #c4a384); cursor:pointer; }
 .clip-settings-range output { width:48px; flex-shrink:0; text-align:right; font-variant-numeric:tabular-nums; color:#9a9aa6; font-size:10px; }
 .clip-settings-choices { display:flex; flex-wrap:wrap; gap:5px; min-width:0; justify-content:flex-end; }
 .clip-settings-choices>button { min-width:39px; padding:7px 9px; border:1px solid #ffffff10; border-radius:4px; color:#81818e; font-size:10px; background:#ffffff02; transition:background-color 140ms,color 140ms,border-color 140ms; }
 .clip-settings-choices>button:hover { border-color:#ffffff29; color:#ccc; }
-.clip-settings-choices>button[aria-pressed=true] { border-color:#b18e6b70; background:#b18e6b0d; color:#d6b99c; }
+.clip-settings-choices>button[aria-pressed=true] { border-color:rgb(var(--eclipse-accent-rgb, 177 142 107) / 0.43922); background:rgb(var(--eclipse-accent-rgb, 177 142 107) / 0.05098); color:var(--eclipse-highlight, #d6b99c); }
 .clip-settings-profile-options { padding:17px 0 2px; }
 .clip-settings-profile-options>.clip-settings-choices { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
 .clip-settings-profile-options button { padding:13px 12px; text-align:left; }

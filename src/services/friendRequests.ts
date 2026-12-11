@@ -24,10 +24,6 @@ export function createFriendRequests({ db, requireUid, findProfile, reportError 
     reportError('Friend requests', reason)
     return { success: false, error: reason instanceof Error ? reason.message : 'Friend request failed' }
   }
-  const addLocal = (friend: EclipseFriend) => {
-    const state = useGameStore.getState(), friends = state.settings.eclipseFriends || []
-    if (!friends.some(item => item.id === friend.id)) state.updateSettings({ eclipseFriends: [...friends, friend] })
-  }
   const stop = () => { generation++; subscriptions.splice(0).forEach(unsubscribe => unsubscribe()); subscribedUid = '' }
   const start = (uid: string, notify = true, force = false) => {
     if (subscribedUid === uid && !force && !failed) return
@@ -36,8 +32,8 @@ export function createFriendRequests({ db, requireUid, findProfile, reportError 
     const seen = new Set((useGameStore.getState().settings.incomingFriendRequests || []).map(item => `${item.fromUid}:${item.timestamp}`))
     for (const incoming of [true, false]) {
       const q = query(collection(db, 'friend_requests'), where(incoming ? 'toUid' : 'fromUid', '==', uid), where('status', '==', 'pending'))
-      subscriptions.push(onSnapshot(q, snapshot => {
-        if (generation !== current) return
+      subscriptions.push(onSnapshot(q, { includeMetadataChanges: true }, snapshot => {
+        if (generation !== current || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return
         const records = snapshot.docs.map(item => item.data()).filter(item => item.status === 'pending' && item.fromUid !== item.toUid && (incoming ? item.toUid : item.fromUid) === uid)
           .sort((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt))
         if (incoming) {
@@ -46,7 +42,7 @@ export function createFriendRequests({ db, requireUid, findProfile, reportError 
           const added = requests.filter(item => !seen.has(`${item.fromUid}:${item.timestamp}`))
           for (const item of requests) seen.add(`${item.fromUid}:${item.timestamp}`)
           while (seen.size > 1000) seen.delete(seen.values().next().value!)
-          if (notify && added.length && !snapshot.metadata.hasPendingWrites) {
+          if (notify && added.length) {
             const de = useGameStore.getState().settings.language === 'de'
             void sendAppNotification({ title: de ? 'Freundschaftsanfrage' : 'Friend request',
               body: added.length === 1 ? (de ? `${added[0].fromUsername} möchte dich hinzufügen. Unter Freunde kannst du die Anfrage annehmen.` : `${added[0].fromUsername} wants to add you. Open Friends to accept the request.`)
@@ -65,15 +61,15 @@ export function createFriendRequests({ db, requireUid, findProfile, reportError 
         const mine = doc(db, 'users', uid), theirs = doc(db, 'users', target.uid)
         const ownRequest = doc(db, 'friend_requests', key(uid, target.uid)), reverse = doc(db, 'friend_requests', key(target.uid, uid))
         const [me, other, pending, incoming] = await Promise.all([tx.get(mine), tx.get(theirs), tx.get(ownRequest), tx.get(reverse)])
-        if (!me.exists() || !other.exists() || other.data().schemaVersion !== 2) throw Error('Player not found')
-        if ((me.data().friends || []).includes(target.uid)) return { success: true, state: 'friends', friend: friendFromProfile(other.data(), target.uid) }
+        if (!me.exists() || !other.exists() || me.data().schemaVersion !== 2 || other.data().schemaVersion !== 2) throw Error('Player not found')
+        const from = me.data(), to = other.data()
+        if (from.friends?.includes(target.uid) && to.friends?.includes(uid)) return { success: true, state: 'friends', friend: friendFromProfile(to, target.uid) }
         if (incoming.exists() && incoming.data().status === 'pending') return { success: true, state: 'incoming' }
         if (pending.exists() && pending.data().status === 'pending') return { success: true, state: 'pending' }
         if (pending.exists()) {
           const previous = pending.data(), delay = previous.status === 'declined' ? 24 * 60 * 60_000 : previous.status === 'cancelled' ? 60_000 : 0
           if (delay && Date.now() - timestamp(previous.updatedAt) < delay) return { success: false, error: 'Please wait before sending this request again' }
         }
-        const from = me.data(), to = other.data()
         tx.set(ownRequest, { fromUid: uid, toUid: target.uid, status: 'pending', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
           fromUsername: from.username || 'Eclipse Player', fromAvatarUrl: typeof from.avatarUrl === 'string' && from.avatarUrl.length <= 2048 ? from.avatarUrl : '', fromFriendCode: from.friendCode || '',
           toUsername: to.username || 'Eclipse Player', toAvatarUrl: typeof to.avatarUrl === 'string' && to.avatarUrl.length <= 2048 ? to.avatarUrl : '', toFriendCode: to.friendCode || '' })
@@ -89,23 +85,26 @@ export function createFriendRequests({ db, requireUid, findProfile, reportError 
       const requestRef = doc(db, 'friend_requests', key(from, to))
       const friend = await runTransaction(db, async tx => {
         const request = await tx.get(requestRef)
-        if (!request.exists() || request.data().status !== 'pending') throw Error('Request no longer available')
+        if (!request.exists()) throw Error('Request no longer available')
+        const previous = request.data().status
+        if (status !== 'accepted' && previous !== 'pending') throw Error('Request no longer available')
         let result: EclipseFriend | undefined
         if (status === 'accepted') {
           const ownRef = doc(db, 'users', uid), otherRef = doc(db, 'users', otherUid)
           const [me, other] = await Promise.all([tx.get(ownRef), tx.get(otherRef)])
-          if (!me.exists() || !other.exists()) throw Error('Player not found')
-          if ((me.data().friends || []).length >= 500 || (other.data().friends || []).length >= 500) throw Error('Friend limit reached')
+          if (!me.exists() || !other.exists() || me.data().schemaVersion !== 2 || other.data().schemaVersion !== 2) throw Error('Player not found')
+          const mine = me.data().friends || [], theirs = other.data().friends || []
+          const addToMine = !mine.includes(otherUid), addToTheirs = !theirs.includes(uid)
           result = friendFromProfile(other.data(), otherUid)
-          tx.update(ownRef, { friends: arrayUnion(otherUid) }); tx.update(otherRef, { friends: arrayUnion(uid) })
+          if (previous === 'accepted' && !addToMine && !addToTheirs) return result
+          if (previous !== 'pending') throw Error('Request no longer available')
+          if ((addToMine && mine.length >= 500) || (addToTheirs && theirs.length >= 500)) throw Error('Friend limit reached')
+          if (addToMine) tx.update(ownRef, { friends: arrayUnion(otherUid) })
+          if (addToTheirs) tx.update(otherRef, { friends: arrayUnion(uid) })
         }
         tx.update(requestRef, { status, updatedAt: serverTimestamp() })
         return result
       })
-      const state = useGameStore.getState()
-      if (status === 'cancelled') state.updateSettings({ outgoingFriendRequests: state.settings.outgoingFriendRequests?.filter(item => item.toUid !== otherUid) })
-      else state.updateSettings({ incomingFriendRequests: state.settings.incomingFriendRequests?.filter(item => item.fromUid !== otherUid) })
-      if (friend) addLocal(friend)
       return { success: true, friend }
     } catch (reason) { return errorResult(reason) }
   }

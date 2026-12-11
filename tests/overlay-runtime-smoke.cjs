@@ -1,5 +1,7 @@
-const { app, session, protocol } = require('electron')
+const { app, BrowserWindow, session, protocol } = require('electron')
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict')
+const { execFile } = require('node:child_process')
+const { promisify } = require('node:util')
 const loadTs = require('./download-loader.cjs')
 const root = path.resolve(__dirname, '..'), output = path.join(root, '.cache/overlay-runtime')
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -46,6 +48,40 @@ app.whenReady().then(async () => {
   const build = load('electron/overlayState.ts').buildOverlayData
   manager = load('electron/overlayManager.ts')
   const update = patch => { settings = { ...settings, ...patch }; manager.showOverlay(build(settings, null)) }
+  if (process.platform === 'win32' && process.env.ECLIPSE_OVERLAY_SHELL === '1') {
+    const probe = async window => {
+      const bytes = window?.getNativeWindowHandle()
+      const id = bytes ? (bytes.length === 8 ? bytes.readBigUInt64LE() : bytes.readUInt32LE()).toString() : '0'
+      const { stdout } = await promisify(execFile)('powershell.exe', [
+        '-NoProfile', '-File', path.join(__dirname, 'read-overlay-shell-state.ps1'), id,
+      ], { windowsHide: true, timeout: 8000 })
+      return JSON.parse(stdout)
+    }
+    const desktop = new BrowserWindow({ width: 360, height: 200, show: false, title: 'Eclipse overlay shell test' })
+    await desktop.loadURL('about:blank')
+    desktop.show()
+    await until(() => desktop.isFocused())
+    const before = await probe()
+    const checks = []
+    for (const [name, show] of [
+      ['Performance', () => update({})],
+      ['Crosshair', () => update({ overlayPerformance: false, overlayCrosshair: true })],
+      ['Clip toast', () => manager.showClipSavedToast({ title: 'Fixture clip', duration: 30 })],
+      ['Edit layout', () => manager.openOverlayEditMode()],
+    ]) {
+      show()
+      await until(() => manager.getOverlayWindow()?.isVisible())
+      const info = await probe(manager.getOverlayWindow())
+      assert.equal(info.nonFullscreen, true, name + ' window must be excluded from fullscreen detection')
+      assert.equal(info.notifications, before.notifications, name + ' must preserve the Windows notification state')
+      checks.push({ name, ...info })
+      manager.hideOverlay(true)
+    }
+    console.log(JSON.stringify({ before, checks }))
+    desktop.destroy()
+    app.exit(0)
+    return
+  }
   update({})
   hud = manager.getOverlayWindow()
   hud.webContents.on('console-message', event => { if (event.level === 'error') errors.push(event.message) })
@@ -53,7 +89,6 @@ app.whenReady().then(async () => {
   hud.webContents.on('did-start-navigation', details => events.push(details.isMainFrame ? 'main-navigation' : 'child-navigation'))
   await until(() => hud.isVisible())
   if(process.platform==='win32')assert.equal(app.commandLine.hasSwitch('wm-window-animations-disabled'),true,'Cold native window shows must skip Aura compositor animations')
-  if(process.platform==='win32') await load('electron/overlayWindowEffects.ts').disableOverlayWindowTransitions(hud)
   const evaluate = code => hud.webContents.executeJavaScript(code, true)
   const capture = async (name, widget = 'performance') => {
     const rect = await evaluate(`(()=>{const r=document.getElementById('widget-${widget}').getBoundingClientRect();return{x:Math.max(0,Math.floor(r.x)-6),y:Math.max(0,Math.floor(r.y)-6),width:Math.ceil(r.width)+12,height:Math.ceil(r.height)+12}})()`)
@@ -221,8 +256,8 @@ app.whenReady().then(async () => {
   update({ overlayGeneralAlwaysOn: true })
   await until(() => hud.isVisible())
   assert.equal(manager.getOverlayWindow(), hud)
-  update({overlayGeneralAlwaysOn: false, overlayPerformance: false, overlayRLSteam: true, steamProfileUrl: 'https://steamcommunity.com/id/fixture'})
-  manager.showOverlay(build(settings, {name: 'Rocket League', startTime: Date.now()}, 42))
+  update({overlayGeneralAlwaysOn: false, overlayPerformance: false, overlayRLSteam: true})
+  manager.showOverlay(build(settings, {name: 'Rocket League', startTime: Date.now()}, 42, 'https://steamcommunity.com/profiles/76561198000000000'))
   await until(() => hud.isVisible())
   assert.equal(work.inputs, true); assert.equal(work.controller, true)
   const avatarVisible = () => evaluate('!!document.querySelector("#widget-rlSteamAvatar img")')

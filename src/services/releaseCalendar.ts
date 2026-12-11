@@ -13,6 +13,8 @@ export interface ReleaseCalendarGame extends SteamGame {
 export interface ReleaseCalendarFeed { games: ReleaseCalendarGame[]; partial: boolean }
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const validId = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= 0xffffffff
+const storeBrowse = 'https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json='
+const steamContext = (language: string) => ({ language: language === 'de' ? 'german' : 'english', country_code: 'DE' })
 
 export function calendarDayKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`
@@ -45,6 +47,8 @@ export function parseCalendarItems(raw: unknown, order: ReadonlyMap<number, numb
   const items = record(record(raw).response).store_items
   if (!Array.isArray(items)) return []
   const seen = new Set<number>(), locale = language === 'de' ? 'de-DE' : 'en-US'
+  const euros = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
+  const cents = (value: unknown) => typeof value === 'string' && /^\d{1,12}$/.test(value) ? Number(value) : undefined
   return items.slice(0,100).flatMap(value => {
     const item = record(value), id = item.appid
     if (!validId(id) || !order.has(id) || seen.has(id) || item.success !== 1 || item.visible !== true || item.item_type !== 0 || item.type !== 0 || typeof item.name !== 'string' || !isHomeGameCandidate(id,item.name)) return []
@@ -65,7 +69,23 @@ export function parseCalendarItems(raw: unknown, order: ReadonlyMap<number, numb
       else if (release.coming_soon_display === 'date_quarter') window = `Q${Math.floor(date.getMonth()/3)+1} ${date.getFullYear()}`
     }
     const artwork = parseSteamArtwork(id,item.assets)
+    const basic = record(item.basic_info), short = basic.short_description
+    const developers = Array.isArray(basic.developers) ? basic.developers.slice(0, 3).flatMap(value => {
+      const name = record(value).name
+      return typeof name === 'string' && name.trim() ? [name.trim().slice(0, 120)] : []
+    }) : []
+    const purchase = record(item.best_purchase_option)
+    const isFree = !upcoming && item.is_free === true
+    const finalPrice = !upcoming && !isFree && purchase.must_purchase_as_set !== true ? cents(purchase.final_price_in_cents) : undefined
+    const initialPrice = cents(purchase.original_price_in_cents)
+    const discounted = finalPrice !== undefined && initialPrice !== undefined && finalPrice < initialPrice
+      && purchase.hide_discount_pct_for_compliance !== true && purchase.price_cannot_be_displayed_as_discount !== true
     return [{ steamId:id,name:item.name.trim().slice(0,200),headerImage:artwork?.header || artwork?.hero,
+      shortDescription: typeof short === 'string' ? short.replace(/<[^>]*>/g, '').trim().slice(0, 700) : undefined,
+      developers, isFree,
+      priceFormatted: finalPrice === undefined ? undefined : euros.format(finalPrice / 100),
+      initialPriceFormatted: discounted ? euros.format(initialPrice / 100) : undefined,
+      discountPercent: discounted && typeof purchase.discount_pct === 'number' && Number.isInteger(purchase.discount_pct) && purchase.discount_pct > 0 && purchase.discount_pct <= 100 ? purchase.discount_pct : undefined,
       releaseDay:exact && date ? calendarDayKey(date) : null,
       releaseDate:exact && date ? date.toLocaleDateString(locale,{day:'numeric',month:'short',year:'numeric'}) : undefined,
       releaseState:upcoming ? 'upcoming' as const : 'released' as const,releaseWindow:window,
@@ -98,12 +118,46 @@ export async function fetchReleaseCalendar(language: string, seeds: readonly Ste
   for (let start = 0; start < ids.length; start += 200) {
     const batches = [ids.slice(start,start+100),ids.slice(start+100,start+200)].filter(batch => batch.length)
     results.push(...await Promise.allSettled(batches.map(async batch => {
-      const input = {ids:batch.map(appid => ({appid})),context:{language:language === 'de' ? 'german' : 'english',country_code:'DE'},data_request:{include_assets:true,include_release:true}}
-      return parseCalendarItems(await json('https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json='+encodeURIComponent(JSON.stringify(input))),order,language)
+      const input = {ids:batch.map(appid => ({appid})),context:steamContext(language),data_request:{include_assets:true,include_basic_info:true,include_release:true}}
+      return parseCalendarItems(await json(storeBrowse+encodeURIComponent(JSON.stringify(input))),order,language)
     })))
   }
   deadline.throwIfAborted()
   const games = results.flatMap(result => result.status === 'fulfilled' ? result.value : [])
   if (!games.length) throw new Error('Steam calendar metadata unavailable')
   return {games,partial:searches.some((result,index) => result.status === 'rejected' || !lists[index].length) || results.some(result => result.status === 'rejected')}
+}
+
+interface CalendarTrailer { url: string; type: 'video/webm' | 'video/mp4' }
+
+export function parseCalendarTrailers(raw: unknown, steamId: number): CalendarTrailer[] {
+  if (!validId(steamId)) return []
+  const items = record(record(raw).response).store_items
+  if (!Array.isArray(items)) return []
+  const item = items.map(record).find(item => item.appid === steamId && item.success === 1 && item.visible === true)
+  const trailers = record(item?.trailers)
+  const pathForApp = new RegExp(`^${steamId}/\\d+/[a-f0-9]{32,64}/\\d+/microtrailer\\.(webm|mp4)$`, 'i')
+  for (const list of [trailers.highlights, trailers.other_trailers]) {
+    if (!Array.isArray(list)) continue
+    for (const trailer of list.slice(0, 10)) {
+      const micro = record(trailer).microtrailer
+      if (!Array.isArray(micro)) continue
+      const sources = micro.slice(0, 6).flatMap(value => {
+        const filename = record(value).filename
+        const extension = typeof filename === 'string' ? pathForApp.exec(filename)?.[1]?.toLowerCase() : undefined
+        if (extension !== 'webm' && extension !== 'mp4') return []
+        return [{ url: `https://video.fastly.steamstatic.com/store_trailers/steam/apps/${filename}`, type: `video/${extension}` } satisfies CalendarTrailer]
+      })
+      if (sources.length) return sources
+    }
+  }
+  return []
+}
+
+export async function fetchCalendarTrailers(steamId: number, language: string, signal: AbortSignal): Promise<CalendarTrailer[]> {
+  if (!validId(steamId)) return []
+  const input = { ids: [{ appid: steamId }], context: steamContext(language), data_request: { include_trailers: true } }
+  const response = await desktopFetch(storeBrowse + encodeURIComponent(JSON.stringify(input)), { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) })
+  if (!response.ok) throw new Error('Steam trailers unavailable')
+  return parseCalendarTrailers(await response.json(), steamId)
 }

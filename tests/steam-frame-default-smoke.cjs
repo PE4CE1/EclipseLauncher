@@ -5,9 +5,15 @@ module.exports=async({evaluate,until,click,key,capture,frameUrl,steamReads})=>{
   await evaluate('new Promise(resolve=>setTimeout(resolve,200))')
   const readCount=steamReads.length
   await evaluate('window.__profileFixture.settings({avatarFrame:undefined,profileAvatarFrameSelected:undefined,steamAvatarFrameUrl:undefined,steamAvatarFrameStaticUrl:undefined});window.__profileFixture.sidebar(true);true')
+  await until('!!document.querySelector("#sidebar-profile-menu")')
+  assert.equal(await evaluate('!!document.querySelector("#sidebar-profile-menu .profile-steam-frame")'),false)
+  await click('.profile-actions .profile-button-primary');await click('[data-profile-edit-tab="frame"]')
+  assert.equal(steamReads.length,readCount,'Detecting a link and opening the frame picker do not fetch a Steam profile')
+  await click('.profile-steam-frame-choice>.profile-text-button')
   await until('!!document.querySelector("#sidebar-profile-menu .profile-steam-frame")',16000)
   await until('!!document.querySelector(".profile-identity .profile-steam-frame")')
-  assert.equal(steamReads.length-readCount,1,'The sidebar fills missing frame graphics with one deferred HTML request')
+  assert.ok(steamReads.length>readCount,'The explicit frame refresh loads the current Steam frame')
+  await key('Escape');await until('!document.querySelector("[role=dialog]")')
   const box=selector=>evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})()`)
   const avatar=await box('#sidebar-profile-menu .profile-avatar'),name=await box('#sidebar-profile-menu p')
   assert.equal(avatar.width,40);assert.equal(avatar.height,40)
@@ -35,5 +41,5 @@ module.exports=async({evaluate,until,click,key,capture,frameUrl,steamReads})=>{
   assert.equal(await evaluate('document.querySelectorAll("#sidebar-profile-menu .profile-steam-frame,.profile-identity .profile-steam-frame").length'),0)
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".profile-identity .profile-avatar")).borderColor'),'rgb(34, 211, 238)')
   await evaluate('window.__profileFixture.settings({avatarFrame:"steam"});true')
-  fs.writeFileSync(path.resolve(__dirname,'../.cache/profile/steam-default-verification.json'),JSON.stringify({steamDefault:true,legacyDefault:true,oneDeferredFrameRequest:true,sidebar:true,menu:true,noAvatarShift:true,noNameShift:true,frameNotClipped:true,explicitNonePersists:true,customFramePreserved:true},null,2))
+  fs.writeFileSync(path.resolve(__dirname,'../.cache/profile/steam-default-verification.json'),JSON.stringify({steamDefault:true,legacyDefault:true,explicitFrameRefresh:true,sidebar:true,menu:true,noAvatarShift:true,noNameShift:true,frameNotClipped:true,explicitNonePersists:true,customFramePreserved:true},null,2))
 }

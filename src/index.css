@@ -22,7 +22,7 @@ html, body, #root {
   height: 100%;
   width: 100%;
   overflow: hidden;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: var(--eclipse-ui-font, 'Inter'), system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-color: #090a0c;
@@ -31,6 +31,9 @@ html, body, #root {
     radial-gradient(circle at 100% 100%, rgba(255, 255, 255, 0.02) 0%, transparent 50%);
   color: #fafafa;
 }
+
+html[data-friends-document], html[data-friends-document] :is(body, #root) { background: none; }
+html[data-friends-document] #root::after { display: none; }
 
 /* A cached, static grain tile: no animation loop or full-screen live filter.
    Only launcher windows use #root; the transparent game overlay stays clear. */
@@ -69,8 +72,8 @@ button[role="switch"] > span {
 
 /* Splash screen overlay is always 100% solid and blocks everything underneath */
 .splash-screen-overlay {
-  background-color: #040405 !important;
-  background-image: radial-gradient(circle at 50% 50%, #0d0e12 0%, #040405 100%) !important;
+  background-color: var(--launch-background, #040405) !important;
+  background-image: radial-gradient(circle at 50% 50%, var(--launch-surface, #0d0e12) 0%, var(--launch-background, #040405) 100%) !important;
   opacity: 1 !important;
 }
 
@@ -186,6 +189,32 @@ button[role="switch"] > span {
   border-radius: 9999px;
   box-shadow: 0 0 10px rgba(255, 255, 255, 0.6), 0 0 2px rgba(255, 255, 255, 0.9);
 }
+
+.sidebar-download-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+  color: #c0b9b3;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.sidebar-download-progress__track {
+  width: 32px;
+  height: 2px;
+  border-radius: 2px;
+  background: #ffffff20;
+  overflow: hidden;
+}
+.sidebar-download-progress__track > span {
+  display: block;
+  height: 100%;
+  background: #e8a473;
+  transform-origin: left;
+}
+.sidebar-download-progress__value { min-width: 3ch; text-align: right; }
 
 .sidebar-game-item {
   position: relative;

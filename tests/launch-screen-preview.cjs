@@ -7,6 +7,7 @@ const root = path.resolve(__dirname, '..')
 const temporary = process.env.ECLIPSE_SMOKE_TEMP || fs.mkdtempSync(path.join(__dirname, '.electron-smoke-'))
 const output = path.join(root, '.cache/launch-preview')
 const version = require('../package.json').version
+const introVersion = version.split('.').slice(0, 2).join('.')
 fs.mkdirSync(output, { recursive: true })
 app.setPath('userData', temporary)
 app.setPath('sessionData', temporary)
@@ -27,6 +28,76 @@ app.whenReady().then(async () => {
     if (event.level === 'error' && !/ERR_BLOCKED_BY_CLIENT/.test(event.message)) errors.push(event.message)
   })
   try {
+    if (process.env.ECLIPSE_PREVIEW_PALETTES === '1') {
+      const evaluate = expression => window.webContents.executeJavaScript(expression)
+      const backgrounds = new Set()
+      const coronas = new Set()
+      await window.loadFile(path.join(root, 'dist/index.html'), { hash: 'launch-preview' })
+      for (const [palette, fill] of Object.entries({
+        orange: 'rgb(255, 154, 86)', purple: 'rgb(185, 148, 255)',
+        green: 'rgb(118, 214, 163)', blue: 'rgb(125, 189, 255)',
+      })) {
+        const seed = JSON.stringify({ state: { builtinTheme: palette, activeThemeId: null, installedThemes: [] }, version: 0 })
+        await evaluate(`localStorage.setItem('eclipse_themes_storage', ${JSON.stringify(seed)})`)
+        await window.loadFile(path.join(root, 'dist/index.html'), { hash: 'launch-preview', query: { paletteCheck: palette } })
+        let frame
+        for (let i = 0; i < 100 && !frame; i++) {
+          frame = await evaluate(`(() => {
+            const screen = document.querySelector('.launch-screen');
+            if (!screen) return null;
+            const fill = document.createElement('span');
+            fill.className = 'launch-screen__progress-fill';
+            screen.append(fill);
+            const result = {
+              palette: screen.dataset.eclipsePalette,
+              background: getComputedStyle(screen.querySelector('.launch-atmosphere__glyph')).backgroundImage,
+              corona: getComputedStyle(screen.querySelector('.eclipse-loader__corona')).backgroundImage,
+              progress: getComputedStyle(fill).backgroundColor
+            };
+            fill.remove();
+            return result;
+          })()`)
+          if (!frame) await wait(50)
+        }
+        assert.ok(frame, `The ${palette} launch screen mounted`)
+        assert.equal(frame.palette ?? 'orange', palette)
+        assert.equal(frame.progress, fill)
+        backgrounds.add(frame.background)
+        coronas.add(frame.corona)
+        if (palette === 'purple') {
+          await evaluate('document.fonts.ready.then(() => true)')
+          await wait(350)
+          for (let attempt = 0; attempt < 8; attempt++) {
+            window.webContents.invalidate()
+            await wait(65)
+            try {
+              const image = await window.webContents.capturePage()
+              const size = image.getSize()
+              const pixels = image.toBitmap()
+              let lettering = 0
+              for (let y = Math.floor(size.height * .24); y < size.height * .42; y++) {
+                for (let x = Math.floor(size.width * .25); x < size.width * .75; x++) {
+                  const offset = (y * size.width + x) * 4
+                  if (pixels[offset] > 170 && pixels[offset + 1] > 170 && pixels[offset + 2] > 170) lettering++
+                }
+              }
+              if (lettering < 100 && attempt < 7) continue
+              assert.ok(lettering >= 100, 'The launch wordmark was painted in the captured frame')
+              fs.writeFileSync(path.join(output, 'eclipse-purple-startup.png'), image.toPNG())
+              break
+            } catch (error) {
+              if (!/UnknownVizError/.test(String(error)) || attempt === 7) throw error
+            }
+          }
+        }
+      }
+      assert.equal(backgrounds.size, 4)
+      assert.equal(coronas.size, 4)
+      assert.deepEqual(errors, [])
+      console.log('Verified all four saved launch palettes on mount, including the atmosphere, corona and progress bar.')
+      app.exit(0)
+      return
+    }
     await window.loadFile(path.join(root, 'dist/index.html'), { hash: 'launch-preview' })
     const evaluate = expression => window.webContents.executeJavaScript(expression)
     for (let i = 0; i < 100; i++) {
@@ -40,9 +111,9 @@ app.whenReady().then(async () => {
     assert.equal(await evaluate(`document.fonts.check('800 72px "Eclipse Display"')`), true)
     const state = await evaluate(`({engine:document.querySelector('.launch-atmosphere').dataset.renderer,font:getComputedStyle(document.querySelector('.launch-wordmark h1')).fontFamily,brand:document.querySelector('.launch-wordmark').innerText})`)
     assert.equal(state.engine, 'css')
-    assert.equal(await evaluate('document.querySelector(".launch-screen__edition").textContent.trim()'), 'ECLIPSE · '+version)
-    assert.equal(await evaluate('document.querySelector(".launch-atmosphere__version").textContent'), version)
-    assert.ok(await evaluate('document.querySelector(".launch-screen__release").textContent').then(text=>text.endsWith(version)))
+    assert.equal(await evaluate('document.querySelector(".launch-screen__edition").textContent.trim()'), 'ECLIPSE · '+introVersion)
+    assert.equal(await evaluate('document.querySelector(".launch-atmosphere__version").textContent'), introVersion)
+    assert.ok(await evaluate('document.querySelector(".launch-screen__release").textContent').then(text=>text.endsWith(introVersion)))
     const motionBefore = await evaluate(`[...document.querySelectorAll('.launch-atmosphere__scene *')].map(element=>getComputedStyle(element).transform)`)
     await wait(750)
     assert.notDeepEqual(await evaluate(`[...document.querySelectorAll('.launch-atmosphere__scene *')].map(element=>getComputedStyle(element).transform)`), motionBefore)

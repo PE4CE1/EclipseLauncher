@@ -1,0 +1,23 @@
+.game-profile-card{border-radius:14px}
+.game-profile-trigger{width:100%;display:flex;align-items:center;gap:12px;padding:13px 15px;text-align:left;border-radius:inherit}
+.game-profile-trigger:hover,.game-profile-trigger:focus-visible{background:rgba(255,255,255,.04)}
+.game-profile-trigger>svg:first-child,.game-profile-group h3 svg{color:var(--hub-accent,#efab79)}
+.game-profile-trigger span{flex:1;display:grid;gap:2px}
+.game-profile-trigger strong{font-size:13px;font-weight:650}
+.game-profile-trigger small,.game-profile-group p{font-size:11px;color:rgba(255,255,255,.53)}
+.game-profile-trigger>svg:last-child{opacity:.55;transition:transform 150ms ease}
+.game-profile-trigger[aria-expanded=true]>svg:last-child{transform:rotate(180deg)}
+.game-profile-body{--game-profile-divider:rgb(255 255 255 / .08);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px;margin-inline:15px;padding:10px 0 14px;border-top:1px solid var(--game-profile-divider);animation:game-profile-open 150ms ease-out}
+.game-profile-group{min-width:0}
+.game-profile-group h3{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:650;margin:3px 0 4px}
+.game-profile-field{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);align-items:center;gap:8px;padding:5px 0;font-size:12px}
+.game-profile-field [data-eclipse-select],.game-profile-field button{min-width:0;width:100%;font-size:11px}
+.game-profile-group p{display:flex;align-items:center;gap:5px;margin:6px 0 11px}
+.game-profile-reset{grid-column:1/-1;display:flex;align-items:center;gap:7px;justify-self:start;color:rgba(255,255,255,.65);font-size:11px;padding:5px 2px}
+.game-profile-reset:hover{color:white}
+@keyframes game-profile-open{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:760px){
+  .game-profile-body{grid-template-columns:minmax(0,1fr)}
+  .game-profile-group+.game-profile-group{border-top:1px solid var(--game-profile-divider);padding-top:10px}
+}
+@media(prefers-reduced-motion:reduce){.game-profile-body{animation:none}.game-profile-trigger>svg:last-child{transition:none}}

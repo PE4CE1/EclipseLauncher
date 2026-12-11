@@ -2,8 +2,10 @@ import { openExternalPath } from './externalLaunch'
 import { app, desktopCapturer, shell, dialog, globalShortcut, clipboard, ClipboardItem, BrowserWindow } from 'electron'
 import { ipcMain } from './ipcSecurity'
 import { writeJsonAtomicSync } from './jsonStorage'
+import { recordWrappedClip } from './wrappedService'
 import path from 'path'
 import fs from 'fs'
+import os from 'node:os'
 import { execFile } from 'child_process'
 import { pathToFileURL } from 'url'
 import { randomUUID } from 'crypto'
@@ -13,7 +15,8 @@ import { DEFAULT_CLIP_AUDIO_SETTINGS } from '../src/services/clipAudioDefaults'
 import { DISCORD_FILE_LIMIT_BYTES } from '../src/services/clipSharing'
 import { ClipExportCache } from './clipExportCache'
 import { validateClipDraftInput, type ClipEditDraft } from '../src/services/clipEdits'
-import type { ClipAnalysis, EclipseClip } from '../src/types/game'
+import { CLIP_OUTRO_ASSET, CLIP_WATERMARK_ASSET, validClipBranding } from '../src/services/clipBranding'
+import type { ClipAnalysis, ClipSettings, EclipseClip } from '../src/types/game'
 import { initClipSharing } from './clipShareService'
 import { createBoundedWorkQueue } from '../src/services/boundedWorkQueue'
 import { initProcessAudioCapture, freezeProcessAudio, snapshotProcessAudio } from './processAudioCapture'
@@ -73,12 +76,14 @@ export interface ClipMetadata {
   hasMicAudio?: boolean
   fileSize: number
   createdAt: number
+  protectedFromDeletion?: boolean
   resolution?: string
   fps?: number
   bitrate?: string
   format?: 'mp4' | 'webm' | 'mkv'
   tags?: string[]
   editDraft?: ClipEditDraft
+  outroByDefault?: boolean
 }
 
 export interface ClipSettingsRecord extends AutoClipOptions {
@@ -152,7 +157,7 @@ const DEFAULT_SETTINGS: ClipSettingsRecord = {
   autoClipCooldownSeconds: 15,
 }
 
-function getClipsDirectory(customPath?: string): string {
+export function getClipsDirectory(customPath?: string): string {
   if (customPath && fs.existsSync(customPath)) {
     return customPath
   }
@@ -250,6 +255,10 @@ function loadAllClipsMetadata(): Record<string, ClipMetadata> {
         return typeof meta.fileName === 'string' && path.basename(meta.fileName) === meta.fileName &&
           ['.mp4', '.webm', '.mkv'].includes(path.extname(meta.fileName).toLowerCase())
       })) as Record<string, ClipMetadata>
+      // The old recycle bin only hid files in place. Keep their media and drafts.
+      for (const clip of Object.values(data)) {
+        if ('trash' in clip) delete clip.trash
+      }
       metadataCache={path:p,signature,data}
       return data
     } catch {
@@ -258,6 +267,10 @@ function loadAllClipsMetadata(): Record<string, ClipMetadata> {
   }
   metadataCache=undefined
   return {}
+}
+
+export function wrappedClipTimestamps(): number[] {
+  return Object.values(loadAllClipsMetadata()).flatMap(clip => Number.isFinite(clip.createdAt) && clip.createdAt > 0 ? [clip.createdAt] : [])
 }
 
 function saveAllClipsMetadata(data: Record<string, ClipMetadata>) {
@@ -422,6 +435,7 @@ export function validateClipExport(payload: import('../src/services/clipEdits').
       if (payload.cuts !== undefined && (!Array.isArray(payload.cuts) || payload.cuts.length > 100 || payload.cuts.some((cut, i) => !cut || !Number.isFinite(cut.start) || !Number.isFinite(cut.end) || cut.start < (payload.trimStart || 0) || cut.end <= cut.start || cut.end > (payload.trimEnd ?? Infinity) || i > 0 && cut.start < payload.cuts![i-1].end))) throw new Error('Invalid cuts')
       if ((payload.trimStart !== undefined && (!Number.isFinite(payload.trimStart) || payload.trimStart < 0)) ||
         (payload.trimEnd !== undefined && (!Number.isFinite(payload.trimEnd) || payload.trimEnd <= (payload.trimStart || 0)))) throw new Error('Invalid trim range')
+      if (!validClipBranding(payload)) throw new Error('Invalid clip branding')
   return payload
 }
 const discordExportCache=new ClipExportCache()
@@ -431,18 +445,38 @@ export async function renderManagedClip(payload: import('../src/services/clipEdi
   const meta=Object.values(loadAllClipsMetadata()).find(item=>item.fileName===path.basename(payload.filePath))
   const sidecar=(name?:string)=>name?clipFilePath(path.dirname(payload.filePath),name,true):undefined
   const options={start:payload.trimStart||0,end:payload.trimEnd,cuts:payload.cuts,output:payload.output,cropX:payload.cropX,maxBytes:payload.maxBytes,separate:meta?.mediaVersion===2,gameFile:sidecar(meta?.gameAudioFileName),micFile:sidecar(meta?.micFileName),discordFile:sidecar(meta?.discordFileName),desktopFile:sidecar(meta?.desktopAudioFileName),desktopVolume:payload.desktopVolume,gameVolume:payload.gameVolume??(meta?.desktopAudioFileName?0:1),micVolume:payload.micVolume??1,discordVolume:payload.discordVolume??(meta?.desktopAudioFileName?0:1)}
-  const key=payload.maxBytes===DISCORD_FILE_LIMIT_BYTES?await discordExportCache.key([payload.filePath,options.gameFile,options.micFile,options.discordFile,options.desktopFile],{profile:'adaptive-upload-v3',container:path.extname(output).toLowerCase(),options}):undefined
+  const { watermark, outro } = payload
+  const key=payload.maxBytes===DISCORD_FILE_LIMIT_BYTES?await discordExportCache.key([payload.filePath,options.gameFile,options.micFile,options.discordFile,options.desktopFile],{profile:'adaptive-upload-v4',container:path.extname(output).toLowerCase(),options,watermark,outro:!!outro}):undefined
   if(key&&await discordExportCache.reuse(key,output,DISCORD_FILE_LIMIT_BYTES))return
-  await exportEditedClip(ffmpeg,payload.filePath,output,{...options,encoder:loadClipSettings().videoEncoder==='cpu'?'libx264':()=>getBestVideoEncoder(ffmpeg)})
+  const encoder = loadClipSettings().videoEncoder === 'cpu' ? 'libx264' : () => getBestVideoEncoder(ffmpeg)
+  let directory: string | undefined
+  try {
+    // FFmpeg cannot read files directly inside the packaged app.asar.
+    const asset = async (name: string) => {
+      const root = path.join(app.getAppPath(), app.isPackaged ? 'dist' : 'public')
+      if (!app.isPackaged) return path.join(root, name)
+      directory ??= await fs.promises.mkdtemp(path.join(os.tmpdir(), 'eclipse-clip-brand-'))
+      const file = path.join(directory, name)
+      await fs.promises.writeFile(file, await fs.promises.readFile(path.join(root, name)), { flag: 'wx' })
+      return file
+    }
+    const branding = watermark || outro ? {
+      watermark: watermark ? { position: watermark, file: await asset(CLIP_WATERMARK_ASSET) } : undefined,
+      outro: outro ? await asset(CLIP_OUTRO_ASSET) : undefined,
+    } : undefined
+    await exportEditedClip(ffmpeg,payload.filePath,output,{...options,encoder,branding})
+  } finally {
+    if (directory) await fs.promises.rm(directory, { recursive: true, force: true }).catch(() => {})
+  }
   if(key)await discordExportCache.remember(key,output)
 }
 
-export function initClipsIPC(mainWindow?: BrowserWindow) {
+export function initClipsIPC(mainWindow?: BrowserWindow, captureSettings = () => loadClipSettings() as ClipSettings) {
   ipcMain.handle('clips:autoclip-status', () => getAutoClipStatus())
   ipcMain.handle('clips:autoclip-setup', (_event, game: unknown) => setupAutoClipGame(game))
   initProcessAudioCapture()
   initMicrophoneCapture()
-  initNativeCapture(getFFmpegPath,()=>loadClipSettings() as import('../src/types/game').ClipSettings)
+  initNativeCapture(getFFmpegPath, captureSettings)
   initClipSharing(renderManagedClip, validateClipExport)
   getClipsDirectory()
   registerClipsGlobalHotkey(mainWindow)
@@ -671,6 +705,7 @@ export function initClipsIPC(mainWindow?: BrowserWindow) {
 
       const meta: ClipMetadata = {
         id: clipId,
+        outroByDefault: true,
         title: payload.title || ((payload.gameTitle || 'Gameplay') + ' Clip'),
         gameTitle: payload.gameTitle || 'Game',
         gameId: payload.gameId,
@@ -702,6 +737,7 @@ export function initClipsIPC(mainWindow?: BrowserWindow) {
       saveAllClipsMetadata(allMeta)
       incompleteOutput = undefined
       pendingAudio.length = 0
+      recordWrappedClip(meta.createdAt)
 
       const normalizedPath = finalVideoPath.replace(/\\/g, '/')
 
@@ -766,7 +802,6 @@ export function initClipsIPC(mainWindow?: BrowserWindow) {
       const settings = loadClipSettings()
       const dir = getClipsDirectory(settings.savePath)
       if (!fs.existsSync(dir)) return []
-
       const allMeta = loadAllClipsMetadata()
       let metaChanged = false
       const migratedJsonFiles: string[] = []
@@ -803,10 +838,11 @@ export function initClipsIPC(mainWindow?: BrowserWindow) {
           if (!fs.existsSync(videoFilePath)) continue
           const stat = fs.statSync(videoFilePath)
           const baseName = path.parse(vf).name
-          let meta = allMeta[baseName] || metadataByFile.get(vf)
+          let meta = allMeta[baseName]?.fileName === vf ? allMeta[baseName] : metadataByFile.get(vf)
           
           if (!meta) {
-            const clipId = baseName.startsWith('clip_') ? baseName : 'clip_' + (stat.birthtimeMs || Date.now())
+            const baseId = baseName.startsWith('clip_') ? baseName : 'clip_' + (stat.birthtimeMs || Date.now())
+            const clipId = allMeta[baseId] ? 'clip_' + randomUUID() : baseId
             meta = {
               id: clipId,
               title: vf.replace(/\.[^/.]+$/, '').replace(/_/g, ' '),
@@ -829,7 +865,10 @@ export function initClipsIPC(mainWindow?: BrowserWindow) {
               const original=meta.thumbnailUrl,thumbnail=await storeClipThumbnail(dir,meta.id,original)
               // A rename/delete can commit while the thumbnail write is pending.
               const current=allMeta[meta.id]
-              if(!current||!fs.existsSync(videoFilePath))continue
+              if (!current || !fs.existsSync(videoFilePath)) {
+                removeClipThumbnail(dir, meta.id)
+                continue
+              }
               meta=current
               if(thumbnail.url!==original&&meta.thumbnailUrl===original){meta.thumbnailUrl=thumbnail.url;metaChanged=true}
             }catch(error){console.warn('[Clips] Thumbnail migration deferred:',error instanceof Error?error.message:String(error))}
@@ -854,7 +893,7 @@ export function initClipsIPC(mainWindow?: BrowserWindow) {
       }
 
       clips.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-      return clips
+      return clips.filter(clip => allMeta[clip.id])
     } catch (err: any) {
       console.error('[Clips] list clips error:', err)
       return []
@@ -937,6 +976,9 @@ export function initClipsIPC(mainWindow?: BrowserWindow) {
       const allMeta = loadAllClipsMetadata()
       const meta = Object.prototype.hasOwnProperty.call(allMeta, clipId) ? allMeta[clipId] : undefined
 
+      if (meta?.protectedFromDeletion === true || (!meta && Object.values(allMeta).some(clip => clip.protectedFromDeletion === true && path.parse(clip.fileName).name === clipId))) {
+        return { success: false, error: 'Clip is protected' }
+      }
       if (meta) {
         const videoFilePath = clipFilePath(dir, meta.fileName)
         if (fs.existsSync(videoFilePath)) {
@@ -966,6 +1008,25 @@ export function initClipsIPC(mainWindow?: BrowserWindow) {
       return { success: true }
     } catch (err: any) {
       return { success: false, error: err.message }
+    }
+  })
+
+  ipcMain.handle('clips:set-protected', (_, clipId: string, protectedFromDeletion: boolean) => {
+    if (!validClipId(clipId) || typeof protectedFromDeletion !== 'boolean') return { success: false, error: 'Invalid clip protection' }
+    try {
+      const all = loadAllClipsMetadata()
+      const meta = Object.prototype.hasOwnProperty.call(all, clipId) ? all[clipId] : undefined
+      if (!meta) return { success: false, error: 'Clip not found' }
+      if (Boolean(meta.protectedFromDeletion) === protectedFromDeletion) return { success: true }
+      const updated = { ...meta }
+      if (protectedFromDeletion) updated.protectedFromDeletion = true
+      else delete updated.protectedFromDeletion
+      all[clipId] = updated
+      try { saveAllClipsMetadata(all) }
+      catch (error) { all[clipId] = meta; throw error }
+      return { success: true }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) }
     }
   })
 
@@ -1068,20 +1129,9 @@ export function initClipsIPC(mainWindow?: BrowserWindow) {
       if (!canceled && filePath) {
         if (path.resolve(filePath).toLowerCase() === path.resolve(payload.filePath).toLowerCase()) throw new Error('Choose a different file to preserve the original clip')
         pendingExport = path.join(path.dirname(filePath), `.eclipse-export-${randomUUID()}${path.extname(filePath) || ext}`)
-        const ffmpeg = getFFmpegPath()
-        const hasEdits = payload.trimStart !== undefined || payload.trimEnd !== undefined || payload.gameVolume !== undefined || payload.micVolume !== undefined || payload.discordVolume !== undefined || payload.desktopVolume !== undefined || !!payload.cuts?.length || !!payload.output || !!payload.maxBytes
-        if (hasEdits && !ffmpeg) throw new Error('FFmpeg is required to edit clips')
-        if (hasEdits && ffmpeg) {
-          const meta = Object.values(loadAllClipsMetadata()).find(item => item.fileName === path.basename(payload.filePath))
-          const directory = path.dirname(payload.filePath)
-          const sidecar = (name?: string) => name ? clipFilePath(directory, name, true) : undefined
-          await exportEditedClip(ffmpeg, payload.filePath, pendingExport, {
-            start: payload.trimStart || 0, end: payload.trimEnd,
-            cuts: payload.cuts, output: payload.output, cropX: payload.cropX, maxBytes: payload.maxBytes, discordVolume: payload.discordVolume ?? (meta?.desktopAudioFileName ? 0 : 1),
-            gameFile: sidecar(meta?.gameAudioFileName), micFile: sidecar(meta?.micFileName), discordFile: sidecar(meta?.discordFileName), desktopFile: sidecar(meta?.desktopAudioFileName), desktopVolume: payload.desktopVolume,
-            separate: meta?.mediaVersion === 2, gameVolume: payload.gameVolume ?? (meta?.desktopAudioFileName ? 0 : 1), micVolume: payload.micVolume ?? 1,
-          })
-        } else fs.copyFileSync(payload.filePath, pendingExport)
+        const hasEdits = payload.trimStart !== undefined || payload.trimEnd !== undefined || payload.gameVolume !== undefined || payload.micVolume !== undefined || payload.discordVolume !== undefined || payload.desktopVolume !== undefined || !!payload.cuts?.length || !!payload.output || !!payload.maxBytes || !!payload.watermark || !!payload.outro
+        if (hasEdits) await renderManagedClip(payload, pendingExport)
+        else fs.copyFileSync(payload.filePath, pendingExport)
         await fs.promises.rename(pendingExport, filePath)
         pendingExport = undefined
         return { success: true, exportedPath: filePath }
@@ -1246,7 +1296,8 @@ export function initClipsIPC(mainWindow?: BrowserWindow) {
       }
 
       // Safe atomic replacement with retry logic against Windows file locks
-      if (!fs.existsSync(filePath) || !Object.prototype.hasOwnProperty.call(loadAllClipsMetadata(), payload.clipId)) throw new Error('Clip was deleted during optimization')
+      const latest = loadAllClipsMetadata()[payload.clipId]
+      if (!fs.existsSync(filePath) || !latest) throw new Error('Clip was deleted during optimization')
       const replaced = await safeReplaceFile(tempOptPath, filePath)
       try { fs.unlinkSync(tempOptPath) } catch {}
 

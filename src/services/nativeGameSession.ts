@@ -1,4 +1,4 @@
-type DetectedSession = { name: string; startTime: number }
+type DetectedSession = { name: string; startTime: number; exeName?: string }
 type NativeSessionAPI = {
   getCurrentGame?: () => Promise<DetectedSession | null>
   onGameStarted?: (callback: (game: DetectedSession) => void) => (() => void)

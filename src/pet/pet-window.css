@@ -1,0 +1,52 @@
+@font-face { font-family: Inter; src: url('/fonts/Inter-Latin-Variable.woff2') format('woff2'); font-display: swap; font-weight: 100 900; }
+* { box-sizing: border-box; }
+html, body, #orbit-root { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+body { font: 12px/1.45 Inter, 'Segoe UI', sans-serif; color: #f4e8e0; color-scheme: dark; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid #ec9c70; outline-offset: 2px; }
+.orbit-desktop { position: relative; width: 100%; height: 100%; }
+.orbit-desktop:not([data-positioned]) { visibility: hidden; }
+.orbit-pet-button { position: absolute; display: grid; place-items: center; width: 128px; height: 124px; padding: 0; border: 0; border-radius: 26px; background: transparent; cursor: grab; touch-action: none; user-select: none; }
+.orbit-pet-button[data-held] { cursor: grabbing; }
+.orbit-pet-button[data-portal] { pointer-events: none; }
+.orbit-compose, .orbit-reply-list {
+  position: absolute; left: 4px; right: 4px; background: #21191c; border: 1px solid #604338;
+  opacity: 0; visibility: hidden; transform: translateY(-4px); pointer-events: none;
+  transition: opacity 150ms ease, transform 180ms cubic-bezier(.22,.72,.22,1), visibility 0s linear 180ms;
+}
+.orbit-compose[data-open=true], .orbit-reply-list[data-open=true] {
+  opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition-delay: 0s;
+}
+.orbit-compose { display: flex; align-items: center; gap: 4px; height: 36px; margin: 2px 0 4px; border-radius: 11px; padding: 3px 4px 3px 9px; }
+.orbit-compose:focus-within { border-color: #bb7a57; }
+.orbit-field { position: relative; flex: 1; min-width: 0; }
+.orbit-field input { display: block; width: 100%; min-width: 0; padding: 4px 0; border: 0; outline: none; background: transparent; color: #f8e9de; }
+.orbit-command-hint { position: absolute; inset: 0; display: flex; align-items: center; color: #c6a99c; white-space: nowrap; pointer-events: none; overflow: hidden; }
+.orbit-command-hint > span { display: inline-flex; align-items: center; }
+.orbit-command-hint[data-typing] > span::after { content: ''; display: inline-block; flex: none; width: 1px; height: 11px; margin-left: 2px; background: #d89272; animation: orbit-hint-caret .8s step-end infinite; }
+.orbit-field:focus-within .orbit-command-hint > span::after { visibility: hidden; }
+@keyframes orbit-hint-caret { 50% { opacity: 0; } }
+.orbit-compose button { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border: 0; border-radius: 7px; color: #2e1913; background: #eda173; }
+.orbit-compose button:not(:disabled):hover { background: #ffbb95; }
+.orbit-compose button:disabled { opacity: .35; cursor: default; }
+.orbit-pet-notice { position: absolute; left: 4px; right: 4px; margin: 0; padding: 7px 10px; border: 1px solid #985d41; border-radius: 9px; background: #2e201f; color: #ffd4b6; text-align: center; pointer-events: none; animation: orbit-notice-enter 180ms ease-out both; }
+.orbit-reply-list .orbit-inline-notice { margin: 4px 0; padding: 6px 8px; color: #ffd4b6; background: #3c2821; border-radius: 6px; }
+@keyframes orbit-notice-enter { from { opacity: 0; transform: translateY(5px); } }
+.orbit-reply-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #664b3d transparent; border-radius: 12px; padding: 7px 9px; overflow-wrap: anywhere; }
+.orbit-reply-list p { margin: 0; }
+.orbit-turn { padding: 4px 0 7px; }
+.orbit-turn + .orbit-turn { border-top: 1px solid #ffffff12; padding-top: 7px; }
+.orbit-turn > p:nth-child(2) { white-space: pre-wrap; }
+.orbit-turn .orbit-question { color: #bc9f91; font-size: 10px; margin-bottom: 3px; }
+.orbit-search { display: inline-flex; gap: 4px; align-items: center; padding: 3px 5px; margin-top: 4px; border-radius: 4px; border: 0; background: #543725; color: #ffd1b5; font-size: 10px; }
+.orbit-search:hover { background: #664531; }
+.orbit-thinking { display: flex; align-items: center; gap: 4px; color: #c3a79b; font-size: 11px; min-height: 23px; }
+.orbit-thinking i { width: 4px; height: 4px; border-radius: 50%; background: #eba986; animation: orbit-pulse .85s ease-in-out infinite alternate; }
+.orbit-thinking i:nth-child(2) { animation-delay: -.2s; }
+.orbit-thinking i:nth-child(3) { animation-delay: -.4s; margin-right: 4px; }
+@keyframes orbit-pulse { to { opacity: .36; translate: 0 -2px; } }
+@media (prefers-reduced-motion: reduce) {
+  .orbit-thinking i, .orbit-pet-notice { animation: none; }
+  .orbit-compose, .orbit-reply-list { transition: none; transform: none; }
+}

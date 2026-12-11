@@ -61,6 +61,18 @@ Because this is a solo project, your feedback matters a lot. If you find bugs, h
 2. Download the latest installer.
 3. Run the installer and you're good to go!
 
+### AirPlay on Windows x64
+
+Open **Settings → Gameplay overlays → AirPlay** to mirror an iPhone or iPad on the same local network. Select **Start receiver**, then choose Eclipse under **Screen Mirroring** in iOS Control Center. If your device asks for a password, enter the four-digit code shown in Settings. Eclipse opens its AirPlay player when video arrives. The player can fit the window to the video as the device rotates. The receiver defaults to low latency, with synchronized audio and video available in AirPlay settings.
+
+When packaging Eclipse from a fresh checkout, stage the AirPlay runtime first. Use the MSYS2 **UCRT64** shell to install the build dependencies.
+
+```sh
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,libplist,openssl,gstreamer,gst-plugins-base,gst-plugins-good,gst-plugins-bad,gst-libav}
+```
+
+Run `npm run build:native-airplay` at the repository root. For a custom MSYS2 location, append `-- -MsysRoot C:\path\to\msys64`. The generated runtime, source and license notices are included by the normal Windows packaging command.
+
 ---
 
 ##  Roadmap & Future Plans

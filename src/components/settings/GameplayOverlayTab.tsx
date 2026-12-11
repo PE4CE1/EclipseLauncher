@@ -1,4 +1,5 @@
 import { Select } from '../shared/Select'
+import { useGameStore } from '../../store/gameStore'
 import React, { useState, useEffect, memo, useCallback } from 'react'
 import { persistAppSettings } from '../../services/settingsPersistence'
 import { motion } from 'framer-motion'
@@ -16,11 +17,14 @@ import { useTranslation } from '../../hooks/useTranslation'
 import { useClipStore } from '../../store/clipStore'
 import { FpsAccessPanel } from './FpsAccessPanel'
 import './gameplay-overlay-settings.css'
+import { AirPlaySettings } from '../stream/AirPlayStudio'
 import { RocketLeagueStatsPanel } from './RocketLeagueStatsPanel'
 import { DEFAULT_PERFORMANCE_HOTKEY } from '../../services/performanceHotkey'
 import { GameCrosshairSettings } from './GameCrosshairSettings'
 import { CROSSHAIR_GAMES } from '../../services/gameCrosshairs'
 import { overlayStatus } from '../../services/overlayStatus'
+import { clipToastPositionLabels, normalizeClipToastPosition } from '../../services/clipToastPosition'
+import { ClipToastPositionSelect } from '../clips/ClipToastPositionSelect'
 
 import robloxLogoImg from '../../assets/Roblox-Logo-Icon.png'
 import rlLogoImg from '../../assets/Rocket-League-Logo.png'
@@ -957,6 +961,8 @@ const ClipNotificationSection = memo(function ClipNotificationSection({ settings
 }) {
   const isEnabled = settings.overlayClipNotification !== false
   const activeColor = settings.overlayClipToastColor || '#ff6600'
+  const toastPosition = normalizeClipToastPosition(settings.overlayClipToastPosition)
+  const positionLabel = clipToastPositionLabels[toastPosition][language === 'de' ? 'de' : 'en']
   const [open, setOpen] = useState(false)
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false)
 
@@ -970,6 +976,7 @@ const ClipNotificationSection = memo(function ClipNotificationSection({ settings
         timestamp: Date.now(),
         language: language,
         color: activeColor,
+        position: toastPosition,
       })
       setIsPreviewPlaying(true)
       setTimeout(() => setIsPreviewPlaying(false), 2500)
@@ -1002,11 +1009,7 @@ const ClipNotificationSection = memo(function ClipNotificationSection({ settings
             <div className="text-[11px] text-white/40 truncate flex items-center gap-1.5">
               {isEnabled ? (
                 <>
-                  <span>
-                    {language === 'de'
-                      ? 'Elegantes Overlay unten rechts (NVIDIA-Stil)'
-                      : 'Smooth bottom-right overlay (ShadowPlay style)'}
-                  </span>
+                  <span>{positionLabel}</span>
                   <span className="text-white/20">·</span>
                   <span className="inline-flex items-center gap-1.5 text-white/60">
                     <span
@@ -1043,6 +1046,10 @@ const ClipNotificationSection = memo(function ClipNotificationSection({ settings
 
             <div className="h-px bg-white/[0.06] mx-4" />
             <div className="p-4 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[11px] font-semibold text-white/80">Position</span>
+                <ClipToastPositionSelect language={language} value={toastPosition} onChange={position => save('overlayClipToastPosition', position)} className="w-40 rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-white/80" />
+              </div>
 
               {/* Color Selection */}
               <div className="space-y-2.5">
@@ -1366,7 +1373,7 @@ const RocketLeagueAccordion = memo(function RocketLeagueAccordion({
   rlHud, onToggle, 
   playlist, onPlaylistChange, 
   rlPlayerId, onPlayerChange,
-  steamProfileUrl, onSteamUrlChange,
+  steamProfileUrl,
   overlayRLSteam, onSteamToggle,
   rlScoreboardKeyKb, onKeyKbChange,
   rlScoreboardKeyCtrl, onKeyCtrlChange,
@@ -1384,7 +1391,6 @@ const RocketLeagueAccordion = memo(function RocketLeagueAccordion({
   rlPlayerId: string
   onPlayerChange: (id: string) => void
   steamProfileUrl: string
-  onSteamUrlChange: (url: string) => void
   overlayRLSteam: boolean
   onSteamToggle: () => void
   rlScoreboardKeyKb: string
@@ -1654,14 +1660,14 @@ const RocketLeagueAccordion = memo(function RocketLeagueAccordion({
                         <div className="flex gap-2.5 items-end">
                           <div className="flex-1">
                             <div className="text-[9px] font-semibold text-white/50 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-                              {language === 'de' ? 'Steam Profil-URL oder ID' : 'Steam Profile URL or ID'}
+                              {language === 'de' ? 'Verknüpftes Steam-Profil' : 'Linked Steam profile'}
                               {avatarPreview && <span className="text-white font-bold">✓</span>}
                             </div>
                             <input
                               type="text"
                               value={steamProfileUrl}
-                              onChange={e => onSteamUrlChange(e.target.value)}
-                              placeholder={language === 'de' ? 'z. B. https://steamcommunity.com/id/meinprofil' : 'e.g. https://steamcommunity.com/id/myprofile'}
+                              readOnly
+                              placeholder={language === 'de' ? 'Kein aktives Steam-Profil erkannt' : 'No active Steam profile detected'}
                               className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-3 py-1.5 text-[11px] text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
                             />
                           </div>
@@ -1731,6 +1737,7 @@ export const GameplayOverlayTab = memo(function GameplayOverlayTab({ settings, u
   settings: Partial<AppSettings>
   updateSettings: (data: Partial<AppSettings>) => void
 }) {
+  const localSteamProfile = useGameStore(state => state.localSteamProfile)
   const { language } = useTranslation()
   const lang = (settings.language || language || 'en') as string
   const {data:runtime}=useQuery({queryKey:['overlay-runtime-state'],queryFn:async()=>await window.electronAPI?.getOverlayState?.()||null,refetchInterval:2000,refetchOnWindowFocus:false,retry:false})
@@ -1777,6 +1784,8 @@ export const GameplayOverlayTab = memo(function GameplayOverlayTab({ settings, u
         </div>
         </div>
       </div>
+
+      {window.electronAPI?.stream?.airPlay && <AirPlaySettings isDe={lang === 'de'} />}
 
       {/* SECTION 1: General Overlays */}
       <section>
@@ -1825,8 +1834,7 @@ export const GameplayOverlayTab = memo(function GameplayOverlayTab({ settings, u
             }}
             rlPlayerId={settings.rlPlayerId || ''}
             onPlayerChange={id => save('rlPlayerId', id)}
-            steamProfileUrl={settings.steamProfileUrl || ''}
-            onSteamUrlChange={(url) => save('steamProfileUrl', url)}
+            steamProfileUrl={localSteamProfile || ''}
             overlayRLSteam={settings.overlayRLSteam || false}
             onSteamToggle={() => save('overlayRLSteam', !settings.overlayRLSteam)}
             rlScoreboardKeyKb={settings.rlScoreboardKeyKb || 'Tab'}

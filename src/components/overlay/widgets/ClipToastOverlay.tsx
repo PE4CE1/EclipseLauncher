@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Film } from 'lucide-react'
 import { translations, type Language } from '../../../i18n/translations'
+import { normalizeClipToastPosition, type ClipToastPosition } from '../../../services/clipToastPosition'
 import './clip-toast.css'
 
 export interface ClipToastData {
@@ -12,6 +13,7 @@ export interface ClipToastData {
   thumbnailUrl?: string
   language?: string
   color?: string
+  position?: ClipToastPosition
 }
 
 interface ClipToastOverlayProps { toast: ClipToastData; onDismiss: () => void; language?: string; color?: string }
@@ -52,7 +54,7 @@ export function ClipToastOverlay({ toast, onDismiss, language, color }: ClipToas
   }, [toast.id, toast.status])
 
   return <div id="eclipse-clip-toast" role="status" aria-live="polite" aria-atomic="true"
-    className={`eclipse-clip-toast ${exiting ? 'is-exiting' : ''}`} data-clip-toast-id={toast.id}
+    className={`eclipse-clip-toast ${exiting ? 'is-exiting' : ''}`} data-clip-toast-id={toast.id} data-position={normalizeClipToastPosition(toast.position)}
     style={{ '--clip-toast-accent': activeColor, '--clip-toast-tint': activeColor + '14', '--clip-toast-duration': DISPLAY_MS + 'ms', '--clip-toast-exit': EXIT_MS + 'ms' } as CSSProperties}>
     <div className="clip-toast-sweep" aria-hidden="true" />
     <div className="clip-toast-art" aria-hidden="true">

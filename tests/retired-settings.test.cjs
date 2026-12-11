@@ -1,15 +1,15 @@
 const test = require('node:test'), assert = require('node:assert/strict'), { EventEmitter } = require('node:events')
 const load = require('./download-loader.cjs')
 
-test('old Home and memory preferences are stripped without changing other settings', () => {
+test('retired Home, memory and experimental preferences are stripped while background lighting survives', () => {
   const { withoutRetiredSettings } = load()('src/services/retiredSettings.ts')
   const saved = { homeLayout: 'classic', memoryTargetMB: 128, memoryHardLimitMB: 512, memoryRamLimiter: true, memoryLimiterVersion: 1,
-    language: 'de', startOnBoot: true, appMode: 'clips', accountSecret: 'local-test', overlayClipNotification: true }
+    experimentalMotion: true, backgroundLighting: false, language: 'de', startOnBoot: true, appMode: 'clips', accountSecret: 'local-test', overlayClipNotification: true }
   const clean = withoutRetiredSettings(saved)
-  assert.deepEqual(clean, { language: 'de', startOnBoot: true, appMode: 'clips', accountSecret: 'local-test', overlayClipNotification: true })
+  assert.deepEqual(clean, { backgroundLighting: false, language: 'de', startOnBoot: true, appMode: 'clips', accountSecret: 'local-test', overlayClipNotification: true })
   assert.equal(saved.memoryRamLimiter, true, 'Migration must not mutate an in-flight settings snapshot')
   assert.equal(withoutRetiredSettings(clean), clean)
-  assert.deepEqual(withoutRetiredSettings({ memoryRamLimiter: true }), {}, 'Stale renderer patches must not restore the limiter')
+  assert.deepEqual(withoutRetiredSettings({ memoryRamLimiter: true, experimentalMotion: true }), {}, 'Stale renderer patches must not restore retired features')
 })
 
 function legacyFixture(t, ramSupported = true) {

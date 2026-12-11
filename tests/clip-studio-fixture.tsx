@@ -32,6 +32,7 @@ function Fixture(){
       start:startReplayBuffer,stop:stopReplayBuffer,save:triggerInstantClip,
       state:()=>({clips:useClipStore.getState().clips,active:useClipStore.getState().activeClip,pending:useClipStore.getState().pendingClips,saving:useClipStore.getState().isSavingClip,buffer:useClipStore.getState().isReplayBufferActive,status:useClipStore.getState().captureStatus,settings:useClipStore.getState().settings,liveTracks:liveFixtureTracks(),deviceRequests}),
       configure:(settings:unknown)=>useClipStore.getState().setSettings(settings as any),
+      refresh:()=>useClipStore.getState().refreshClips(),
       game:(id:string,name:string)=>useGameStore.getState().startPlaySession(id,name,true),
       close:()=>useClipStore.getState().setIsTrimmerOpen(false),
       open:async(id:string)=>{await useClipStore.getState().refreshClips();const clip=useClipStore.getState().clips.find(item=>item.id===id);if(clip){useClipStore.getState().setActiveClip(clip);useClipStore.getState().setIsTrimmerOpen(true)}},

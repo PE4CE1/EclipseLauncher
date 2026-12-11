@@ -1,13 +1,15 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { CustomTheme } from '../types/theme'
+import { normalizeBuiltinTheme, type BuiltinTheme, type CustomTheme } from '../types/theme'
 
 interface ThemeState {
   installedThemes: CustomTheme[]
   activeThemeId: string | null
+  builtinTheme: BuiltinTheme
   installTheme: (theme: CustomTheme) => void
+  refreshThemeCss: (id: string, previousCss: string, css: string, details?: Pick<CustomTheme, 'accentColor' | 'description'>) => void
+  selectBuiltinTheme: (id: BuiltinTheme) => void
   deleteTheme: (themeId: string) => void
-  setActiveTheme: (themeId: string | null) => void
   toggleTheme: (themeId: string) => void
   getActiveTheme: () => CustomTheme | undefined
 }
@@ -17,6 +19,18 @@ export const useThemeStore = create<ThemeState>()(
     (set, get) => ({
       installedThemes: [],
       activeThemeId: null,
+      builtinTheme: 'orange',
+
+      selectBuiltinTheme: (id) => set({ builtinTheme: normalizeBuiltinTheme(id), activeThemeId: null }),
+
+      refreshThemeCss: (id, previousCss, css, details) => {
+        if (!css) return
+        const state = get()
+        const entry = state.installedThemes.find(theme => theme.id === id && theme.css === previousCss)
+        if (!entry || (css === previousCss &&
+          (!details || (entry.accentColor === details.accentColor && entry.description === details.description)))) return
+        set({ installedThemes: state.installedThemes.map(theme => theme === entry ? { ...theme, ...details, css } : theme) })
+      },
 
       installTheme: (theme: CustomTheme) => {
         set((state) => {
@@ -45,10 +59,6 @@ export const useThemeStore = create<ThemeState>()(
           installedThemes: state.installedThemes.filter((t) => t.id !== themeId),
           activeThemeId: state.activeThemeId === themeId ? null : state.activeThemeId,
         }))
-      },
-
-      setActiveTheme: (themeId: string | null) => {
-        set({ activeThemeId: themeId })
       },
 
       toggleTheme: (themeId: string) => {

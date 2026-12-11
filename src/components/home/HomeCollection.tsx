@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { GameCard } from './GameCard'
 import type { SteamGame } from '../../services/steamService'
 import { useTranslation } from '../../hooks/useTranslation'
 
-export function HomeCollection({ title, games, onClose }: { title:string; games:SteamGame[]; onClose:()=>void }) {
+export function HomeCollection<Game extends SteamGame>({ title, games, onClose, renderGame }: { title:string; games:Game[]; onClose:()=>void; renderGame?:(game:Game)=>ReactNode }) {
   const { t, locale } = useTranslation(), panel = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
@@ -23,6 +23,6 @@ export function HomeCollection({ title, games, onClose }: { title:string; games:
   },[onClose])
   return createPortal(<div className="home-collection-shade" onClick={onClose}><div ref={panel} className="home-collection" role="dialog" aria-modal="true" aria-labelledby="home-collection-title" onClick={event => event.stopPropagation()}>
     <header><div><span>Steam · {t('homeGameCount', {count:games.length.toLocaleString(locale)})}</span><h2 id="home-collection-title">{title}</h2></div><button type="button" onClick={onClose} aria-label={t('close')}><X size={18} /></button></header>
-    <div className="home-collection-grid">{games.map(game => <GameCard key={game.steamId} game={game} onOpen={onClose} />)}</div>
+    <div className="home-collection-grid">{games.map(game => renderGame ? renderGame(game) : <GameCard key={game.steamId} game={game} onOpen={onClose} />)}</div>
   </div></div>,document.body)
 }

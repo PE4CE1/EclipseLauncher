@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, Bell, Check, CheckCheck, ChevronDown, Copy, Gamepad2, KeyRound, Loader2, Radio, RefreshCw, Search, X } from 'lucide-react'
 import { useTranslation } from '../../hooks/useTranslation'
 import { useUIStore } from '../../store/uiStore'
+import { useGameStore } from '../../store/gameStore'
 import { playNotificationSound } from '../../services/soundService'
 import { copyText } from '../../services/clipboard'
 import { ROBLOX_CODE_GAMES, cleanRobloxName, robloxNameKey } from '../../services/robloxGames'
@@ -87,7 +88,7 @@ export function RobloxCodesHub({ className = '' }: { className?: string }) {
       const found = data.activeCodes.filter(item => !Array.isArray(previous) || !previous.includes(item.code))
       localStorage.setItem(key, JSON.stringify(data.activeCodes.map(item => item.code)))
       if (notify && found.length) {
-        playNotificationSound('cosmic_shimmer')
+        playNotificationSound('cosmic_shimmer', useGameStore.getState().settings.notificationVolume)
         useUIStore.getState().showNotification(de ? `${found.length} neue Codes für ${data.gameName}` : `${found.length} new codes for ${data.gameName}`, 'success', 'Roblox Codes')
       }
     } catch {}

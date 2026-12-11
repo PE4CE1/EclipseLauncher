@@ -1,19 +1,22 @@
 import { useTranslation } from '../../hooks/useTranslation'
 import { motion } from 'framer-motion'
-import { Bell, RefreshCw, Loader2, Trash2, CheckCircle2, AlertTriangle, Users } from 'lucide-react'
+import { Bell, RefreshCw, ArrowDownToLine, Trash2, CheckCircle2, AlertTriangle, Users } from 'lucide-react'
 import { useUIStore } from '../../store/uiStore'
-import { UpdateCard } from '../updates/UpdateCard'
+import { runUpdateAction } from '../updates/appUpdateActions'
 
 export function NotificationsView() {
-  const { t, language } = useTranslation()
-  const updateStatus = useUIStore(s => s.updateStatus)
-  const updateProgress = useUIStore(s => s.updateProgress)
-  const updateInfo = useUIStore(s => s.updateInfo)
+  const { t } = useTranslation()
+  const update = useUIStore(s => s.appUpdate)
   const notificationHistory = useUIStore(s => s.notificationHistory)
   const clearNotificationHistory = useUIStore(s => s.clearNotificationHistory)
   const setIsFriendsOpen = useUIStore(s => s.setIsFriendsOpen)
 
-  const hasUpdate = updateStatus === 'available' || updateStatus === 'downloading' || updateStatus === 'downloaded' || updateStatus === 'error'
+  const { status } = update
+  const checking = status === 'checking'
+  const percent = status === 'downloading' ? Math.floor(update.percent) : undefined
+  const updateLabel = status === 'checking' ? t('uiCheckingUpdates') : status === 'current' ? t('uiUpdateCurrent')
+    : status === 'downloading' ? t('uiUpdateDownloading') : status === 'ready' ? t('uiUpdateAvailable')
+    : status === 'installing' ? t('uiUpdateInstalling') : status === 'error' ? t(update.step === 'check' ? 'uiUpdateCheckFailed' : 'uiUpdateDownloadFailed') : ''
   
   return (
     <div className="notifications-update-view launcher-page-surface h-full flex flex-col bg-[#040405] text-hub-text">
@@ -41,10 +44,11 @@ export function NotificationsView() {
             </button>
           )}
           <button 
-            onClick={() => window.electronAPI?.checkUpdate()}
-            className="px-5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition-all flex items-center gap-2 text-sm font-semibold text-white/90 hover:text-white shadow-lg"
+            onClick={() => { void runUpdateAction('check') }}
+            disabled={checking || status === 'downloading' || status === 'installing' || status === 'ready'}
+            className="px-5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition-all flex items-center gap-2 text-sm font-semibold text-white/90 hover:text-white shadow-lg disabled:opacity-50"
           >
-            <RefreshCw size={16} className={updateStatus === 'checking' ? 'animate-spin text-white' : ''} />
+            <RefreshCw size={16} className={checking ? 'motion-safe:animate-spin text-white' : ''} />
 
             {t('uiCheckUpdates')}
           </button>
@@ -55,34 +59,22 @@ export function NotificationsView() {
       <div className="view-scroll launcher-page-surface flex-1 overflow-y-auto p-10 relative bg-[#040405]">
         <div className="max-w-4xl mx-auto space-y-6 relative z-10">
           
-          {updateStatus === 'checking' && (
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="flex items-center justify-center gap-4 p-8 border border-white/10 rounded-3xl launcher-card bg-[var(--launcher-card,#0a0a0c80)] backdrop-blur-md shadow-2xl"
-            >
-              <Loader2 size={24} className="text-white animate-spin" />
-              <span className="text-base font-semibold text-white/70">{t('uiCheckingUpdates')}</span>
-            </motion.div>
-          )}
-
-          {hasUpdate && <UpdateCard
-            language={language}
-            status={updateStatus as 'available' | 'downloading' | 'downloaded' | 'error'}
-            version={updateInfo?.version}
-            notes={updateInfo?.releaseNotes}
-            publishedAt={updateInfo?.releaseDate}
-            progress={updateProgress}
-            error={typeof updateInfo === 'string' ? updateInfo : updateInfo?.error}
-            onDownload={async () => {
-              if (!window.electronAPI?.downloadUpdate) throw new Error(language === 'de' ? 'Updates sind nur in der Desktop-App verfügbar.' : 'Updates are only available in the desktop app.')
-              return window.electronAPI.downloadUpdate()
-            }}
-            onInstall={async () => {
-              if (!window.electronAPI?.installUpdate) throw new Error(language === 'de' ? 'Bitte Eclipse neu starten.' : 'Please restart Eclipse.')
-              return window.electronAPI.installUpdate()
-            }}
-          />}
+          {updateLabel && <section data-update-summary={status} className="launcher-card rounded-xl bg-white/[0.03] border border-white/[0.08] p-4 space-y-3">
+            <div className="flex items-center flex-wrap justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <ArrowDownToLine size={17} className="shrink-0 text-orange-300/80" aria-hidden="true" />
+                <div>
+                  <h2 className="text-sm font-semibold" role="status">{updateLabel}</h2>
+                  {'version' in update && <span className="text-xs text-white/50">v{update.version}</span>}
+                </div>
+              </div>
+              {percent !== undefined && <span className="text-xs tabular-nums text-orange-200">{percent}%</span>}
+              {status === 'ready' && <button type="button" onClick={() => { void runUpdateAction('install') }} className="rounded-lg bg-orange-300/10 border border-orange-300/20 hover:bg-orange-300/20 px-3 py-2 text-xs font-semibold text-orange-100">{t('uiInstallRestart')}</button>}
+              {status === 'error' && <button type="button" onClick={() => { void runUpdateAction('check') }} className="rounded-lg bg-white/5 hover:bg-white/10 px-3 py-2 text-xs font-semibold">{t('uiUpdateRetry')}</button>}
+            </div>
+            {percent !== undefined && <div className="h-1 rounded-full bg-white/10 overflow-hidden" role="progressbar" aria-label={updateLabel} aria-valuenow={percent}><div className="h-full origin-left rounded-full bg-orange-400" style={{ transform: `scaleX(${percent / 100})` }} /></div>}
+            {status === 'ready' && update.issue && <p className="text-xs text-orange-200/80" role="status">{t(update.issue === 'busy' ? 'uiUpdateBusy' : 'uiUpdateInstallFailed')}</p>}
+          </section>}
 
           {/* Activity / Notification Stream */}
           {notificationHistory.length > 0 && (
@@ -143,7 +135,7 @@ export function NotificationsView() {
             </div>
           )}
 
-          {!hasUpdate && updateStatus !== 'checking' && notificationHistory.length === 0 && (
+          {status === 'idle' && notificationHistory.length === 0 && (
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { mergeUpdateInfo, updatePercent } from '../services/updatePresentation'
+import type { AppUpdateState } from '../types/appUpdate'
 import type { ActiveView } from '../types/game'
 import type { SteamGame, SteamAppDetails } from '../services/steamService'
 import type { ToastDetails } from '../types/notifications'
@@ -14,6 +14,8 @@ export interface EclipseNotificationItem {
 }
 
 interface UIStore {
+  isBigPictureOpen: boolean
+  setBigPictureOpen: (open: boolean) => void
   activeView: ActiveView  setActiveView: (view: ActiveView) => void
   activeSettingsTab: string
   setActiveSettingsTab: (tab: string) => void
@@ -32,10 +34,8 @@ interface UIStore {
   setIsSearchOpen: (v: boolean) => void
 
   // Auto Updater
-  updateStatus: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
-  updateProgress: number
-  updateInfo: any
-  setUpdateState: (status: UIStore['updateStatus'], progress?: number, info?: any) => void
+  appUpdate: AppUpdateState
+  setAppUpdate: (update: AppUpdateState) => void
 
   featuredGame: SteamGame | null
   setFeaturedGame: (game: SteamGame | null) => void
@@ -102,6 +102,8 @@ const initialSteamMonitorOpen = localStorage.getItem('eclipse_steam_monitor_open
   : true
 
 export const useUIStore = create<UIStore>((set) => ({
+  isBigPictureOpen: false,
+  setBigPictureOpen: open => set({ isBigPictureOpen: open }),
   activeView: 'home',  activeSettingsTab: 'general',
   currency: (localStorage.getItem('eclipse_currency') as 'EUR' | 'USD') || 'EUR',
   setCurrency: (c) => {
@@ -188,14 +190,8 @@ export const useUIStore = create<UIStore>((set) => ({
   isSearchOpen: false,
   setIsSearchOpen: (v) => set({ isSearchOpen: v }),
 
-  updateStatus: 'idle',
-  updateProgress: 0,
-  updateInfo: null,
-  setUpdateState: (status, progress, info) => set((state) => ({ 
-    updateStatus: status,
-    updateProgress: status === 'available' ? 0 : status === 'downloaded' ? 100 : progress !== undefined ? updatePercent(progress) : state.updateProgress,
-    updateInfo: mergeUpdateInfo(state.updateInfo, status, info)
-  })),
+  appUpdate: { status: 'idle' },
+  setAppUpdate: appUpdate => set({ appUpdate }),
 
   featuredGame: null,
   setFeaturedGame: (game) => set({ featuredGame: game }),

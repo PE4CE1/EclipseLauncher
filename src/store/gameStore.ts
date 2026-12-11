@@ -6,6 +6,7 @@ import { withoutRetiredSettings } from '../services/retiredSettings'
 import { withKeyforsteamDefaults } from '../services/keyforsteamDefaults'
 import { getHardcodedSteamId, isPlaceholderAppName, extractAppIdFromPlaceholder, getKnownSteamGameName, KNOWN_GAME_PREVIEWS } from '../services/steamService'
 import type { InstalledGame, LibraryGame, AppSettings } from '../types/game'
+import { defaultSidebarSelection, normalizeMotionPreference, normalizeSidebarSelection, normalizeUIFont, normalizeUIScale } from '../types/appearance'
 
 import { deduplicateByAliases, normalizeGameName as normalize } from '../services/gameDeduplication'
 
@@ -58,6 +59,7 @@ interface GameStore {
 
   // Playtime & Sessions
   activeGame: { id: string; name: string; startTime: number; lastTick?: number; authoritative?: boolean } | null
+  stoppingGame: string | null
   startPlaySession: (gameIdOrName: string, name: string, authoritative?: boolean, startedAt?: number) => void
   stopPlaySession: () => void
   tickPlaySession: () => void
@@ -78,6 +80,7 @@ interface GameStore {
 
   // Settings
   settings: Partial<AppSettings>
+  localSteamProfile?: string | null
   updateSettings: (data: Partial<AppSettings>) => void
 }
 
@@ -144,6 +147,7 @@ export const useGameStore = create<GameStore>()(
         })),
 
       activeGame: null,
+      stoppingGame: null,
       startPlaySession: (gameIdOrName, name, authoritative = false, startedAt) =>
         set((state) => {
           const gameName = name || gameIdOrName
@@ -348,10 +352,16 @@ export const useGameStore = create<GameStore>()(
         discordRpcAnimatedText: false,
         hardwareAcceleration: true,
         backgroundLighting: true,
+        uiScale: 100,
+        uiFont: 'inter',
+        sidebarSelection: defaultSidebarSelection,
+        compactLayout: false,
+        motionPreference: 'system',
         showHardwareSpecs: false,
         keyforsteamEnabled: true,
         keyforsteamDefaultsVersion: 1,
         keyforsteamRegion: 'de',
+        wandMapsEnabled: true,
         overlayPerformance: false,
         overlayCrosshair: false,
         overlayGeneralAlwaysOn: false,
@@ -476,6 +486,11 @@ export const useGameStore = create<GameStore>()(
             }
           }
           state.settings.backgroundLighting ??= true
+          state.settings.uiScale = normalizeUIScale(state.settings.uiScale)
+          state.settings.uiFont = normalizeUIFont(state.settings.uiFont)
+          state.settings.sidebarSelection = normalizeSidebarSelection(state.settings.sidebarSelection)
+          state.settings.compactLayout = state.settings.compactLayout === true
+          state.settings.motionPreference = normalizeMotionPreference(state.settings.motionPreference)
           // Zero-Flicker Identity Auto-Sanitizer:
           // Immediately heal friendCode from initialIdentity if localStorage has a legacy code or missing code
           const syncIdent = (typeof window !== 'undefined' && (window as any).electronAPI?.account?.initialIdentity) || null

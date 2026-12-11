@@ -1,0 +1,66 @@
+html {
+  zoom: var(--eclipse-ui-scale, 1);
+  --layout-viewport-height: calc(100dvh / var(--eclipse-ui-scale, 1));
+  --layout-viewport-width: calc(100dvw / var(--eclipse-ui-scale, 1));
+}
+
+[data-eclipse-font=inter] { --eclipse-ui-font: "Inter"; }
+[data-eclipse-font=segoe] { --eclipse-ui-font: "Segoe UI"; }
+[data-eclipse-font=bahnschrift] { --eclipse-ui-font: "Bahnschrift"; }
+[data-eclipse-font=verdana] { --eclipse-ui-font: "Verdana"; }
+[data-eclipse-font=georgia] { --eclipse-ui-font: "Georgia"; }
+
+html[data-eclipse-density] :is([data-desktop-shell], .launcher-shell) {
+  height: var(--layout-viewport-height);
+}
+
+html[data-eclipse-density=compact] :is(.launcher-sidebar, [data-clips-sidebar]) {
+  width: 13.5rem;
+}
+
+html[data-eclipse-density=compact] .launcher-sidebar .sidebar-item {
+  min-height: 32px;
+  padding-block: 5px;
+}
+
+html[data-eclipse-density=compact] [data-clips-sidebar] nav button {
+  padding-block: 6px;
+}
+
+html[data-eclipse-density=compact] .launcher-sidebar .sidebar-game-item {
+  min-height: 30px;
+  gap: 7px;
+  padding: 3px 8px;
+}
+
+html[data-eclipse-density=compact] .library-list-card {
+  gap: 10px;
+  padding: 6px 9px;
+}
+
+html[data-eclipse-density=compact] .library-list-art {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+html[data-eclipse-motion=reduced] :is(.launcher-atmosphere *, .equalizer-icon *, .app-dropdown-animated, .app-select-menu) {
+  animation: none !important;
+}
+
+html[data-eclipse-motion=reduced] :is(.app-dropdown-animated, .app-select-menu)[data-state=closing] {
+  visibility: hidden;
+}
+
+html[data-eclipse-motion=reduced] *, html[data-eclipse-motion=off] * {
+  scroll-behavior: auto !important;
+}
+
+html[data-eclipse-motion=off] *,
+html[data-eclipse-motion=off] *::before,
+html[data-eclipse-motion=off] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0ms !important;
+  transition-duration: 1ms !important;
+  transition-delay: 0ms !important;
+}

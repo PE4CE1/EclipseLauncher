@@ -1,36 +1,58 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useGameStore } from '../src/store/gameStore'
-import { useUIStore } from '../src/store/uiStore'
 import { LaunchOverlayProvider } from '../src/components/splash/LaunchOverlay'
 import { SplashView } from '../src/components/splash/SplashView'
 import { NotificationsView } from '../src/components/notifications/NotificationsView'
+import { TitleBar } from '../src/components/layout/TitleBar'
+import { Sidebar } from '../src/components/layout/Sidebar'
+import { AppUpdateStatusSync } from '../src/components/updates/AppUpdateStatus'
+import { useDownloadStore, type TorrentPayload } from '../src/store/downloadStore'
+import { APP_VERSION } from '../src/services/appVersion'
+import cs2Icon from '../src/assets/game-icons/cs2.jpg?inline'
+import type { AppUpdateResult, AppUpdateState } from '../src/types/appUpdate'
 import '../src/index.css'
 
-const listeners = new Set<(payload: { status: string; data?: any }) => void>()
-const calls = { downloads: 0, installs: 0, links: [] as string[] }
-const release = {
-  version: '2.1.0', releaseDate: '2026-11-08T10:00:00Z',
-  releaseNotes: '## Verbesserungen\n- **Clips & Replay:** Schnellere Verarbeitung und zuverlässigere Audio-Spuren.\n- **Eine flüssigere Oberfläche:** Ruhigere Übergänge und weniger Speicherverbrauch.\n- **Downloads & Quellen:** Bessere Rückmeldungen und geprüfte Ersatzquellen.',
+const listeners = new Set<(state: AppUpdateState) => void>()
+const calls = { checks: 0, installs: 0 }
+const version = APP_VERSION
+let snapshot: AppUpdateState = { status: 'idle' }
+
+function emit(state: AppUpdateState) {
+  snapshot = state
+  listeners.forEach(listener => listener(state))
 }
-function emit(status: string, data?: any) {
-  useUIStore.getState().setUpdateState(status as any, status === 'downloading' ? data?.percent : undefined, ['available', 'downloaded', 'error'].includes(status) ? data : undefined)
-  listeners.forEach(listener => listener({ status, data }))
-}
+
 Object.assign(window, { electronAPI: {
-  onUpdaterEvent: (listener: (payload: any) => void) => { listeners.add(listener); return () => listeners.delete(listener) },
-  downloadUpdate: async () => { calls.downloads++; emit('downloading', { percent: 0 }); return { success: true } },
-  installUpdate: async () => { calls.installs++ },
-  checkUpdate: async () => {}, openUrl: async (url: string) => { calls.links.push(url) },
+  getUpdaterStatus: async () => snapshot,
+  onUpdaterStatus: (listener: (state: AppUpdateState) => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+  checkUpdate: async (): Promise<AppUpdateResult> => { calls.checks++; emit({ status: 'downloading', version, percent: 0 }); return { success: true } },
+  installUpdate: async (): Promise<AppUpdateResult> => { calls.installs++; emit({ status: 'installing', version }); return { success: true } },
   minimizeWindow() {}, maximizeWindow() {}, closeWindow() {},
 } })
-useGameStore.getState().updateSettings({ language: 'de', autoScanSplash: false, autoScan: false, autoCheckUpdates: true })
+useGameStore.getState().updateSettings({ language: 'de', autoScanSplash: true, autoScan: false, autoCheckUpdates: true })
+useGameStore.getState().setInstalledGames([
+  { id: 'steam-730', appId: '730', name: 'Counter-Strike 2', platform: 'steam', installed: true, installPath: 'C:/Steam/CS2', launchUrl: 'steam://rungameid/730',
+    steamLibraryIcon: { hash: '8dbc71957312bbd3baea65848b545be9eae2a355', dataUrl: cs2Icon } },
+])
+
 function Fixture() {
-  const [mode, setMode] = useState('startup')
-  Object.assign(window, { __updateFixture: { emit, release, calls, ready: () => listeners.size > 0, mode: setMode, language: (language: 'de' | 'en') => useGameStore.getState().updateSettings({ language }) } })
-  return <main style={{ height: '100vh', background: '#0b0a09' }}>
-    {mode === 'startup' ? <LaunchOverlayProvider><SplashView onComplete={() => {}} /></LaunchOverlayProvider> : <NotificationsView />}
-    <div style={{ position: 'fixed', bottom: 12, left: 18, zIndex: 100001, color: '#ac9b8d', fontSize: 10, letterSpacing: '.03em', pointerEvents: 'none' }}>Designvorschau · Version und Änderungen sind Beispieldaten</div>
-  </main>
+  const [starting, setStarting] = useState(true)
+  const [clips, setClips] = useState(false)
+  const [titleVisible, setTitleVisible] = useState(true)
+  Object.assign(window, { __updateFixture: {
+    emit, version, calls, clips: setClips, displayTitle: setTitleVisible, subscribed: () => listeners.size === 1,
+    language: (language: 'de' | 'en') => useGameStore.getState().updateSettings({ language }),
+    downloads: (downloads: Record<string, Partial<TorrentPayload>>) => useDownloadStore.setState({ downloads: downloads as Record<string, TorrentPayload> }),
+  } })
+  return <div className="h-screen flex flex-col overflow-hidden bg-[#0b0a09]">
+    <AppUpdateStatusSync />
+    {titleVisible && <TitleBar minimal={clips} />}
+    <div className="flex flex-1 min-h-0" data-launcher-ready={!starting || undefined}>
+      {!starting && <Sidebar />}<div className="flex-1 min-w-0"><NotificationsView /></div>
+    </div>
+    <LaunchOverlayProvider>{starting && <SplashView onComplete={() => setStarting(false)} />}</LaunchOverlayProvider>
+  </div>
 }
+
 createRoot(document.getElementById('root')!).render(<Fixture />)

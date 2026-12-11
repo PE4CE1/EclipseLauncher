@@ -37,6 +37,8 @@ function deduplicateInstalledGames(games: InstalledGame[]): InstalledGame[] {
       appId: existing.appId || game.appId,
       steamId,
       iconUrl: (steamId && KNOWN_GAME_PREVIEWS[steamId]) || existing.iconUrl || game.iconUrl,
+      steamLibraryIcon: (game.steamId === steamId ? game.steamLibraryIcon : undefined)
+        ?? (existing.steamId === steamId ? existing.steamLibraryIcon : undefined),
       installed: existing.installed || game.installed,
       installPath: existing.installPath || game.installPath,
       launchUrl: existing.launchUrl || game.launchUrl,
@@ -245,7 +247,7 @@ export function useScanner() {
   }, [setInstalledGames, setIsScanning, setScanMessage, showNotification])
 
   const launchGame = useCallback(async (launchUrl: string, gameName: string) => {
-    if (!window.electronAPI) return
+    if (!window.electronAPI || useGameStore.getState().stoppingGame) return false
     const { autoMinimizeOnGame } = useGameStore.getState().settings
     if (autoMinimizeOnGame && window.electronAPI.minimizeWindow) {
       window.electronAPI.minimizeWindow()
@@ -253,10 +255,27 @@ export function useScanner() {
     const result = await window.electronAPI.launchGame(launchUrl)
     if (result.success) {
       showNotification(translate(useGameStore.getState().settings.language, 'uiLaunching', { name: gameName }), 'info')
-      useGameStore.getState().startPlaySession(launchUrl, gameName)
+      const state = useGameStore.getState()
+      if (!state.activeGame?.authoritative || normalize(state.activeGame.name) !== normalize(gameName)) state.startPlaySession(launchUrl, gameName)
     } else {
       showNotification(translate(useGameStore.getState().settings.language, 'uiLaunchFailed', { name: gameName }), 'error')
     }
+    return result.success
+  }, [showNotification])
+
+  const stopGame = useCallback(async (session: ReturnType<typeof useGameStore.getState>['activeGame']) => {
+    const state = useGameStore.getState()
+    if (!session || !state.activeGame || state.stoppingGame || state.activeGame.startTime !== session.startTime || state.activeGame.name !== session.name) return
+    useGameStore.setState({ stoppingGame: session.name })
+    try {
+      const result = await window.electronAPI?.stopGame?.({
+        name: session.name,
+        ...(session.authoritative ? { startedAt: session.startTime } : { launchUrl: session.id }),
+      })
+      if (result?.success) return
+    } catch { /* The native monitor will keep reporting any running session. */ }
+    finally { useGameStore.setState({ stoppingGame: null }) }
+    showNotification(translate(useGameStore.getState().settings.language, 'uiStopFailed', { name: session.name }), 'error')
   }, [showNotification])
 
   const addCustomGame = useCallback(async () => {
@@ -264,7 +283,7 @@ export function useScanner() {
     return window.electronAPI.openExeDialog()
   }, [])
 
-  return { scan, launchGame, addCustomGame }
+  return { scan, launchGame, stopGame, addCustomGame }
 }
 
 /**
@@ -394,7 +413,7 @@ async function enrichWithSteamIds(
           if (g.steamId) return { steamId: g.steamId, name: g.name }
           const hardcoded = getHardcodedSteamId(g.name)
           if (hardcoded) return { steamId: hardcoded, name: g.name }
-          const found = await findSteamIdByName(g.name)
+          const found = await findSteamIdByName(g.name, true)
           return { steamId: found || undefined, name: g.name }
         })
       )

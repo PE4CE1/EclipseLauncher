@@ -7,7 +7,13 @@ const errors=[],copied=[],profiles=[],revealEvents=[]
 let main,native,server
 app.whenReady().then(async()=>{
   fs.mkdirSync(output,{recursive:true})
-  server=http.createServer((req,res)=>{const name=new URL(req.url,'http://127.0.0.1').searchParams.get('source')||'',colors=['#746c54','#527571','#68637c','#856351'];let hash=0;for(const char of name)hash+=char.charCodeAt(0);res.setHeader('Content-Type','image/svg+xml');res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="${colors[hash%4]}"/><circle cx="60" cy="41" r="23" fill="#d1c0a1"/><path d="M12 120Q13 72 60 72Q107 72 108 120" fill="#34302d"/></svg>`)})
+  server=http.createServer((req,res)=>{
+    const name=new URL(req.url,'http://127.0.0.1').searchParams.get('source')||''
+    if(process.env.ECLIPSE_CHAT_MEDIA_UI==='1'&&name==='https://media.giphy.com/media/cYfS3StGzsqRiUSAKG/100w_s.gif'){
+      res.writeHead(200,{'Content-Type':'image/gif'});res.end('invalid image fixture');return
+    }
+    const colors=['#746c54','#527571','#68637c','#856351'];let hash=0;for(const char of name)hash+=char.charCodeAt(0);res.setHeader('Content-Type','image/svg+xml');res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="${colors[hash%4]}"/><circle cx="60" cy="41" r="23" fill="#d1c0a1"/><path d="M12 120Q13 72 60 72Q107 72 108 120" fill="#34302d"/></svg>`)
+  })
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=server.address().port
   session.defaultSession.webRequest.onBeforeRequest((details,done)=>done(details.url.startsWith('https:')?{redirectURL:`http://127.0.0.1:${port}/image?source=${encodeURIComponent(details.url)}`} : {}))
   ipcMain.on('account:get-identity-sync',event=>{event.returnValue={canonicalUid:'fixture-user',friendCode:'ECL-TEST1'}})
@@ -38,6 +44,112 @@ app.whenReady().then(async()=>{
   const input=async(window,selector,value)=>{await evaluate(window,`(()=>{const node=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(node,${JSON.stringify(value)});node.dispatchEvent(new Event('input',{bubbles:true}));})()`);await wait(50)}
   const capture=async(window,name)=>{for(let frame=0;frame<4;frame++){window.webContents.invalidate();await window.webContents.capturePage().catch(()=>{});await wait(50)}fs.writeFileSync(path.join(output,name+'.png'),(await window.webContents.capturePage()).toPNG())}
   await main.loadFile(path.join(output,'fixture/tests/friends-fixture.html'))
+  if(process.env.ECLIPSE_CHAT_MEDIA_UI==='1'){
+    await evaluate(main,'window.__chatNotificationPreview();true')
+    await until(main,'!!document.querySelector("[data-toast-reply]")')
+    await click(main,'[data-toast-reply]')
+    await native.loadFile(path.join(output,'fixture/tests/friends-fixture.html'),{hash:'friends'})
+    await until(native,'document.querySelector(".friends-chat-heading strong")?.textContent==="Nova"')
+    await until(native,'document.activeElement.matches("[data-chat-input]")')
+    await evaluate(native,`(()=>{const yesterday=new Date(),old=new Date();yesterday.setDate(yesterday.getDate()-1);old.setDate(old.getDate()-5);window.__chatFixture.receive('online','Earlier',+old);window.__chatFixture.receive('online','One day ago',+yesterday);window.__chatFixture.receive('online','Today');return true})()`)
+    await until(native,'document.querySelectorAll("[data-chat-date]").length===3')
+    const dates=await evaluate(native,'[...document.querySelectorAll("[data-chat-date]")].map(element=>element.textContent)')
+    assert.match(dates[0], /\d+ \w+ \d{4}/)
+    assert.deepEqual(dates.slice(1), ['Yesterday','Today'])
+    await evaluate(native,`(()=>{for(let i=0;i<18;i++)window.__chatFixture.receive('online','Scroll fixture '+i);return true})()`)
+    await until(native,'document.querySelectorAll("[data-chat-message-id]").length===21')
+    const position=()=>evaluate(native,`(()=>{const log=document.querySelector('.friends-chat-messages');return {height:log.clientHeight,top:log.scrollTop}})()`)
+    await evaluate(native,'document.querySelector(".friends-chat-messages").scrollTop=120;true')
+    const before=await position()
+    await click(native,'[data-chat-emoji]')
+    await until(native,'!!document.querySelector(".friends-chat-picker[data-state=open] .friends-chat-emoji-picker")')
+    assert.deepEqual(await position(),before)
+    assert.ok(await evaluate(native,'document.querySelector(".friends-chat-picker[data-state=open]").getBoundingClientRect().height <= 165'))
+    assert.ok(await evaluate(native,'document.querySelectorAll(".friends-chat-emoji-grid button").length>=240'))
+    assert.equal(await evaluate(native,`(()=>{const scroll=document.querySelector('.friends-chat-emoji-scroll');scroll.scrollTop=scroll.scrollHeight;const box=scroll.getBoundingClientRect(),last=[...scroll.querySelectorAll('button')].at(-1).getBoundingClientRect();return scroll.scrollTop>0&&last.top>=box.top&&last.bottom<=box.bottom+1})()`),true)
+    await click(native,'.friends-chat-emoji-picker button:first-child')
+    assert.equal(await evaluate(native,'document.querySelector("[data-chat-input]").value'),'😀')
+    await click(native,'[data-chat-gif]')
+    await until(native,'document.querySelectorAll("[data-chat-gif-result]").length === 48')
+    assert.deepEqual(await position(),before)
+    assert.equal(await evaluate(native,`(()=>{const panel=document.querySelector('.friends-chat-picker[data-state=open]').getBoundingClientRect(),chat=document.querySelector('.friends-chat').getBoundingClientRect(),composer=document.querySelector('.friends-chat-composer').getBoundingClientRect();return panel.height<=224&&panel.top>=chat.top-1&&panel.bottom<=composer.top+1})()`),true)
+    assert.ok(await evaluate(native,'document.querySelector(".friends-chat-gif-grid").scrollHeight > document.querySelector(".friends-chat-gif-grid").clientHeight'))
+    await evaluate(native,'(()=>{const grid=document.querySelector(".friends-chat-gif-grid");grid.scrollTop=grid.scrollHeight;return true})()')
+    await until(native,'(()=>{const img=document.querySelector("[data-chat-gif-result=cYfS3StGzsqRiUSAKG] img");return img?.naturalWidth>0&&img.src.endsWith("/200_s.gif")})()')
+    await until(native,'[...document.querySelectorAll("[data-chat-gif-result] img:not(.friends-chat-gif-motion)")].filter(img=>img.naturalWidth>0).length===48')
+    await evaluate(native,'document.querySelector(".friends-chat-gif-grid").scrollTop=0;true')
+    await click(native,'.friends-chat-gif-tile [data-chat-gif-favorite]')
+    await click(native,'[data-chat-gif-favorites]')
+    await until(native,'document.querySelectorAll("[data-chat-gif-result]").length===1')
+    await click(native,'[data-chat-gif]');await until(native,'!document.querySelector("[data-chat-gif-picker]")')
+    await click(native,'[data-chat-gif]');await click(native,'[data-chat-gif-favorites]')
+    await until(native,'document.querySelectorAll("[data-chat-gif-result]").length===1')
+    await evaluate(native, `(() => {
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = (input, options) => {
+        const url = new URL(input, location.href);
+        if (url.origin !== 'https://commons.wikimedia.org' || url.pathname !== '/w/api.php') return originalFetch(input, options);
+        const term = url.searchParams.get('gsrsearch');
+        if (term !== 'filemime:image/gif volcano') return Promise.resolve(Response.json({}));
+        const second = url.searchParams.get('gsroffset') === '18';
+        const file = second ? 'Volcano_eruption.gif' : 'Volcano_animation.gif';
+        const image = 'https://upload.wikimedia.org/wikipedia/commons/a/ab/' + file;
+        const thumbnail = second ? image : 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/' + file + '/250px-' + file;
+        return Promise.resolve(Response.json({
+          continue: second ? undefined : { gsroffset: 18 },
+          query: { pages: [{ pageid: second ? 22 : 21, index: 1, title: 'File:' + file, imageinfo: [{ url: image, thumburl: thumbnail, mime: 'image/gif', size: 120_000 }] }] },
+        }));
+      };
+      return true;
+    })()`)
+    await click(native,'.friends-chat-gif-categories button:first-child')
+    await input(native,'.friends-chat-gif-search input','volcano')
+    await until(native,'document.querySelector("[data-chat-gif-result=commons-21] img")?.naturalWidth > 0')
+    assert.ok(await evaluate(native,'!!document.querySelector("[data-chat-gif-more]")'))
+    await click(native,'[data-chat-gif-more]')
+    await until(native,'document.querySelectorAll("[data-chat-gif-result]").length === 2 && !document.querySelector("[data-chat-gif-more]")')
+    assert.match(await evaluate(native,'document.querySelector("[data-chat-gif-result=commons-22] img").src'), /upload\.wikimedia\.org.*Volcano_eruption\.gif$/)
+    assert.deepEqual(await position(),before)
+    await click(native,'[data-chat-gif-result=commons-22]')
+    await until(native,'document.querySelector(".friends-chat-gif-source")?.href.endsWith("/wiki/File:Volcano_eruption.gif")')
+    await until(native,'document.querySelector("[data-chat-gif-picker] .friends-chat-gif img")?.naturalWidth > 0')
+    await click(native,'[aria-label="Back to GIF picker"]')
+    assert.ok(await evaluate(native,'!!document.querySelector("[data-chat-gif-result=commons-22]")'))
+    await input(native,'.friends-chat-gif-search input','no-match-1234')
+    await until(native,'document.querySelector(".friends-chat-gif-grid [role=status]")?.textContent.startsWith("No results")')
+    await click(native,'[data-chat-gif-all]')
+    await until(native,'document.querySelectorAll("[data-chat-gif-result]").length === 48')
+    await input(native,'.friends-chat-gif-search input','good game')
+    await until(native,'!!document.querySelector("[data-chat-gif-result=SqkxlyYez2oL59dGDG]")')
+    await click(native,'[data-chat-gif-result=SqkxlyYez2oL59dGDG]')
+    await until(native,'document.querySelector("[data-chat-gif-picker] img")?.src.endsWith("/SqkxlyYez2oL59dGDG/giphy.gif")')
+    await click(native,'[aria-label="Back to GIF picker"]')
+    await click(native,'[data-chat-gif-link]')
+    await input(native,'#friends-chat-gif-url','https://giphy.com/gifs/reaction-cZ7rmKfFYOvYI')
+    await click(native,'[data-chat-send-gif]')
+    await until(native,'!!document.querySelector(".friends-chat-bubble .friends-chat-gif")')
+    assert.deepEqual(await evaluate(native,'window.__chatFixture.sends'),['https://media.giphy.com/media/cZ7rmKfFYOvYI/giphy.gif'])
+    assert.equal(await evaluate(native,'document.querySelector("[data-chat-input]").value'),'😀')
+    assert.equal(await evaluate(native,'document.querySelector("[data-chat-send]").disabled'),true)
+    const original = await evaluate(native,`(()=>{const bubble=[...document.querySelectorAll('[data-chat-message-id]')].find(message=>message.textContent.includes('One day ago'));bubble.querySelector('p').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return bubble.dataset.chatMessageId})()`)
+    await until(native,'document.querySelector("[data-chat-reply-draft]")?.textContent.includes("One day ago")')
+    assert.equal(await evaluate(native,'document.activeElement.matches("[data-chat-input]")'),true)
+    await until(native,'!document.querySelector("[data-chat-send]").disabled')
+    await click(native,'[data-chat-send]')
+    await until(native,`!!document.querySelector('[data-chat-quoted-message="${original}"]')`)
+    assert.equal(await evaluate(native,'document.querySelector("[data-chat-reply-draft]")'),null)
+    assert.match(await evaluate(native,'document.querySelector("[data-chat-quoted-message]").textContent'),/NovaOne day ago/)
+    await click(native,'[data-chat-quoted-message]')
+    assert.equal(await evaluate(native,`document.querySelector('[data-chat-message-id="${original}"]').hasAttribute('data-highlighted')`),true)
+    await evaluate(native,'window.confirm=()=>true;true')
+    const firstOwned=await evaluate(native,'document.querySelector("[data-own] .friends-chat-gif").closest("[data-chat-message-id]").dataset.chatMessageId')
+    assert.equal(await evaluate(native,`document.querySelectorAll('.friends-chat-bubble:not([data-own]) [data-chat-delete]').length`),0)
+    await click(native,`[data-chat-message-id="${firstOwned}"] [data-chat-delete]`)
+    await until(native,`document.querySelector('[data-chat-message-id="${firstOwned}"][data-deleted] p')?.textContent==='Deleted'`)
+    assert.deepEqual(errors,[])
+    console.log('Verified compact pickers, online GIF search and pagination, persistent GIF favorites, quote navigation and sender-only message deletion')
+    main.destroy();native.destroy();server.close();app.exit(0);return
+  }
   await native.loadFile(path.join(output,'fixture/tests/friends-fixture.html'),{hash:'friends'})
   await until(native,'document.querySelectorAll("[data-friend-row]").length===6')
   if(process.env.ECLIPSE_FRIEND_CHAT_UI==='1'){
@@ -61,9 +173,8 @@ app.whenReady().then(async()=>{
     await until(native,'!document.querySelector(".add-friend-embedded")')
     await click(native,'[data-friends-tab=requests]');await until(native,'!!document.querySelector("[data-friend-cancel=newfriend]")')
     const refreshes=await evaluate(native,'window.__friendsFixture.calls.refreshes')
-    await click(native,'[data-friends-refresh]');await until(native,`window.__friendsFixture.calls.refreshes===${refreshes+1}`)
-    await evaluate(native,'window.__friendsFixture.calls.failRefresh=true;true');await wait(100);await click(native,'[data-friends-refresh]');await until(native,'!!document.querySelector(".friends-notice")')
-    await evaluate(native,'window.__friendsFixture.calls.failRefresh=false;true');await click(native,'[data-friends-refresh]');await until(native,'!document.querySelector(".friends-notice")')
+    assert.ok(refreshes > 0, 'Friends refresh automatically on open')
+    assert.equal(await evaluate(native,'!!document.querySelector("[data-friends-refresh]")'),false)
     await capture(native,'friends-inline-requests')
     assert.deepEqual(errors,[]);fs.writeFileSync(path.join(output,'inline-verification.json'),JSON.stringify({embedded:true,clipboard:true,copyFeedback:true,focusContained:true,profileRouting:true,requests:true,refresh:true,errorRecovery:true,rendererErrors:errors},null,2))
     gate.cancel();native.destroy();main.destroy();server.closeAllConnections();server.close();app.exit(0);return

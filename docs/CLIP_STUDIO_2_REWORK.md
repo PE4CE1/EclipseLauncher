@@ -4,7 +4,7 @@ The editor now preloads its primary video with the saved poster visible and a lo
 
 Playback keeps explicit user intent across loading, pending timeline seeks, and interrupted play promises. Play cancels obsolete queued seeks and restarts from the selection start after reaching its end. Readiness events resume the requested operation, while real pause events cancel it without letting an older queued pause revoke a newer request. Space ignores keyboard repeats and default button activation; text inputs retain their native editing shortcuts. Keyboard-listener refreshes no longer pause playback or reset focus. Loading retries reopen the actual video when needed.
 
-The intro displays only the major/minor release line (currently **2.0**); package, update, and normal application version labels retain **2.0.3**.
+The intro displays **2.0**. The package, updater, and standard app labels use **2.0.8**.
 
 Implemented 2026-10-31. Existing clip files are retained. The subsequent gallery update is documented in `CLIP_LIBRARY_REWORK.md`.
 

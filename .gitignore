@@ -85,3 +85,9 @@ coverage/
 /electron/native/NativeVideoCapture.exe
 /electron/native/ProcessAudioCapture.native.exe
 /electron/native/ProcessAudioCapture.pcm.exe
+
+# Built from EclipseUpdate.cs when packaging for Windows
+/electron/native/EclipseUpdate.exe
+
+# Staged UxPlay and GStreamer runtime for local Windows builds
+/electron/native/airplay/

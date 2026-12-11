@@ -5,19 +5,19 @@ function fixture(t, overrides = {}, mode = 'launcher') {
   const previous = global.window
   t.after(() => { global.window = previous })
   const writes = [], localWrites = [], lookups = [], state = {
-    settings: { userUid: 'owner', friendCode: 'ECL-OWNER', username: 'User', accountSecret: 'LEGACY-KEY', steamProfileUrl: 'https://steamcommunity.com/id/test', steamLevel: 99, steamGamesCount: 50, steamRecentGames: [{ appId: '620', name: 'Portal', playtime: '20 hrs' }], ...overrides },
+    settings: { userUid: 'owner', friendCode: 'ECL-OWNER', username: 'User', accountSecret: 'LEGACY-KEY', steamProfileUrl: 'https://steamcommunity.com/id/legacy-local', steamLevel: 99, steamGamesCount: 50, steamRecentGames: [{ appId: '620', name: 'Portal', playtime: '20 hrs' }], ...overrides },
+    localSteamProfile: 'https://steamcommunity.com/profiles/76561198000000000',
     library: [], installedGames: [], activeGame: null,
     updateSettings(patch) { Object.assign(state.settings, patch) },
   }
-  let resolveSteam, identity = { canonicalUid: 'owner', friendCode: 'ECL-OWNER', accountSecret: 'LEGACY-KEY' }
-  const steam = new Promise(resolve => { resolveSteam = resolve })
+  let identity = { canonicalUid: 'owner', friendCode: 'ECL-OWNER', accountSecret: 'LEGACY-KEY' }
   const auth = { currentUser: { uid: 'owner', providerData: [] }, authStateReady: async () => {} }
   global.window = { electronAPI: {
     appMode: mode,
     account: { initialIdentity: identity, getIdentity: async () => identity, saveIdentity: async value => { identity = value } },
     setSettings: async patch => { localWrites.push(patch); return { success: true } },
   } }
-  const document = { id:'owner', exists: () => true, data: () => ({ schemaVersion:2, uid: 'owner', friendCode: 'ECL-OWNER', accountSecret: 'SERVER-SECRET', deviceAnchorId: 'private-device', username: 'Player' }) }
+  const document = { id:'owner', exists: () => true, data: () => ({ schemaVersion:2, uid: 'owner', friendCode: 'ECL-OWNER', accountSecret: 'SERVER-SECRET', deviceAnchorId: 'private-device', username: 'Player', steamProfileUrl: 'https://steamcommunity.com/id/legacy-public' }) }
   const firebase = load({
     'firebase/app': { getApps: () => [], initializeApp: () => ({}) },
     'firebase/auth': { getAuth: () => auth },
@@ -30,7 +30,6 @@ function fixture(t, overrides = {}, mode = 'launcher') {
     },
     '../store/gameStore': { useGameStore: { getState: () => state } },
     './notificationService': { sendAppNotification() {} },
-    './steamService': { fetchSteamUserProfile: () => steam },
     './accountRecovery': {
       ...load()('src/services/accountRecovery.ts'),
       validRecoveryKey: value => value === 'NEW-KEY', newRecoveryKey: () => 'NEW-KEY', protectRecovery: async () => {},
@@ -39,26 +38,21 @@ function fixture(t, overrides = {}, mode = 'launcher') {
       resumeSavedRecovery: async () => {},
     },
   })('src/services/firebaseService.ts')
-  return { firebase, state, writes, auth, localWrites, lookups, resolveSteam, api: window.electronAPI, identity: () => identity,
+  return { firebase, state, writes, auth, localWrites, lookups, api: window.electronAPI, identity: () => identity,
     tick: async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)) } }
 }
 
-test('main and deferred Steam writes both respect hidden stats and never publish a recovery credential', async t => {
+test('profile sync respects hidden stats and keeps Steam URLs and recovery credentials private', async t => {
   const f = fixture(t, { profileShowSteamStats: false, profileShowPlaytime: false })
   await f.firebase.syncMyProfile()
-  f.resolveSteam({ username: 'Steam user', steamLevel: 100, steamGamesCount: 60, steamRecentGames: [{ appId: '620', name: 'Portal', playtime: '30 hrs' }] })
   await f.tick()
-  assert.equal(f.writes.length, 2)
-  const stored = Object.assign({}, ...f.writes)
-  assert.equal(stored.steamLevel, null); assert.equal(stored.steamGamesCount, null); assert.deepEqual(stored.steamRecentGames, [])
-  for (const write of f.writes) {
-    if (Object.hasOwn(write, 'steamLevel')) assert.equal(write.steamLevel, null)
-    if (Object.hasOwn(write, 'steamGamesCount')) assert.equal(write.steamGamesCount, null)
-    if (Object.hasOwn(write, 'steamRecentGames')) assert.deepEqual(write.steamRecentGames, [])
-    assert.ok(write.accountSecret === undefined || write.accountSecret === 'DELETE_FIELD')
-    assert.doesNotMatch(JSON.stringify(write), /LEGACY-KEY|SERVER-SECRET|private-device/)
-  }
-  assert.equal(f.state.settings.steamLevel, 100, 'private local metadata remains available')
+  assert.equal(f.writes.length, 1)
+  const [write] = f.writes
+  assert.equal(write.steamLevel, null); assert.equal(write.steamGamesCount, null); assert.deepEqual(write.steamRecentGames, [])
+  assert.equal(write.steamProfileUrl, '')
+  assert.ok(write.accountSecret === undefined || write.accountSecret === 'DELETE_FIELD')
+  assert.doesNotMatch(JSON.stringify(write), /LEGACY-KEY|SERVER-SECRET|private-device|steamcommunity\.com/)
+  assert.equal(f.state.settings.steamLevel, 99)
 })
 
 test('Clips-mode profile sync preserves existing library statistics and strips optional undefined fields', async t => {
@@ -72,12 +66,12 @@ test('Clips-mode profile sync preserves existing library statistics and strips o
   assert.equal(Object.hasOwn(write.steamRecentGames[0], 'iconUrl'), false)
 })
 
-test('privacy changes made while Steam is fetching apply to the deferred write', async t => {
+test('privacy changes clear previously published Steam stats on the next sync', async t => {
   const f = fixture(t)
   await f.firebase.syncMyProfile()
+  assert.equal(f.writes.at(-1).steamLevel, 99)
   f.state.updateSettings({ profileShowSteamStats: false, profileShowPlaytime: false, username: 'Custom name' })
-  f.resolveSteam({ username: 'Steam user', steamLevel: 100 })
-  await f.tick()
+  await f.firebase.syncMyProfile()
   assert.equal(f.writes.at(-1).steamLevel, null)
   assert.equal(f.writes.at(-1).username, 'Custom name')
 })
@@ -86,6 +80,7 @@ test('a public profile is an allowlisted DTO, never the whole Firestore document
   const f = fixture(t), profile = await f.firebase.fetchUserProfile('ECL-OWNER')
   assert.equal(profile.username, 'Player')
   assert.equal(profile.accountSecret, undefined); assert.equal(profile.deviceAnchorId, undefined)
+  assert.equal(profile.steamProfileUrl, undefined)
 })
 
 test('View Profile waits for restored authentication before resolving a friend code', async t => {

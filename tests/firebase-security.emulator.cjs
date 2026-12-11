@@ -44,6 +44,40 @@ test('profile writes cannot introduce private fields or modify somebody else’s
   await assertFails(setDoc(doc(reader, 'users', 'stolen'), { schemaVersion: 2, uid: 'stolen', friends: [] }))
 })
 
+test('a version is optional and only the owner can submit a valid value', async () => {
+  const owner = environment.authenticatedContext('owner').firestore()
+  const other = environment.authenticatedContext('other').firestore()
+  const reference = doc(owner, 'users', 'owner')
+  await assertFails(updateDoc(doc(other, 'users', 'owner'), { appVersion: '2.0.8' }))
+  for (const appVersion of [null, 8, '', '2.0', 'some-user-data', '2.0.8+' + 'a'.repeat(80)]) {
+    await assertFails(updateDoc(reference, { appVersion }))
+  }
+  await assertSucceeds(updateDoc(reference, { appVersion: '2.0.8-beta.1+build.2' }))
+  await assertSucceeds(updateDoc(reference, { username: 'Previous client' }))
+  assert.equal((await getDoc(reference)).data().appVersion, '2.0.8-beta.1+build.2')
+})
+
+test('a profile owner cannot publish or replace a Steam URL in Firestore', async () => {
+  const owner = environment.authenticatedContext('owner').firestore()
+  const reference = doc(owner, 'users', 'owner')
+  const fake = 'https://steamcommunity.com/profiles/76561198000000000'
+  await assertFails(updateDoc(reference, { steamProfileUrl: fake }))
+  await environment.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(), 'users', 'owner'), { steamProfileUrl: fake }))
+  await assertSucceeds(updateDoc(reference, { username: 'Legacy profile updated' }))
+  await assertFails(updateDoc(reference, { steamProfileUrl: fake + '1' }))
+  await assertSucceeds(updateDoc(reference, { steamProfileUrl: '' }))
+})
+
+test('only the owner can set friend-code visibility, and the code still works for lookup', async () => {
+  const owner = environment.authenticatedContext('owner').firestore(), viewer = environment.authenticatedContext('reader').firestore()
+  await assertFails(updateDoc(doc(viewer, 'users', 'owner'), { showFriendCode: false }))
+  await assertFails(updateDoc(doc(owner, 'users', 'owner'), { showFriendCode: 'false' }))
+  await assertSucceeds(updateDoc(doc(owner, 'users', 'owner'), { showFriendCode: false }))
+  const matches = await assertSucceeds(getDocs(query(collection(viewer, 'users'), where('schemaVersion', '==', 2), where('friendCode', '==', 'ECL-OWNER'))))
+  assert.equal(matches.docs[0].data().showFriendCode, false)
+  await assertSucceeds(updateDoc(doc(owner, 'users', 'owner'), { showFriendCode: true }))
+})
+
 test('unsolicited bilateral additions are denied; existing connections can remove only the caller’s membership', async () => {
   const owner = environment.authenticatedContext('owner').firestore()
   await assertFails(updateDoc(doc(owner, 'users', 'other'), { friends: arrayUnion('owner') }))

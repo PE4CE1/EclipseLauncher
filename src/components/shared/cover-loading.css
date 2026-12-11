@@ -3,6 +3,8 @@
 .cover-loading[data-cover-visible]::after{animation:cover-loading-sweep 1.6s linear -.5s infinite}
 .cover-loading-mark{stroke:#ae9b8247;stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round}
 .cover-loading-line{background:#ffffff06}
+.poster-art[data-local-cover] > .cover-loading { animation: cover-loading-reveal 0s 120ms both; }
+@keyframes cover-loading-reveal { from { visibility: hidden; } to { visibility: visible; } }
 @keyframes cover-loading-sweep{from{transform:translateX(-130%)}to{transform:translateX(180%)}}
 html[data-cover-loading-paused] .cover-loading::after,
 html.performance-mode .cover-loading::after,

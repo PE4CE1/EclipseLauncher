@@ -8,6 +8,7 @@ import { useTranslation } from '../../hooks/useTranslation'
 import { spicetifyErrorMessage } from '../../services/spicetifyMessages'
 import type { SpicetifyResult } from '../../types/spicetify'
 import type { SpicetifyStatus, VencordStatus, MillenniumStatus, OpenAsarStatus } from '../../types/game'
+import { EquicordPluginCard } from './EquicordPluginCard'
 
 // Sleek minimalist Steam icon
 function SteamIcon({ size = 18, className = '' }: { size?: number; className?: string }) {
@@ -50,6 +51,7 @@ export function PluginsSettingsTab() {
     isInstalling: false,
   })
   const [vencordLogs, setVencordLogs] = useState<string[]>([])
+  const [equicordRefreshVersion, setEquicordRefreshVersion] = useState(0)
   const [showVencordLogs, setShowVencordLogs] = useState(false)
   const vencordLogRef = useRef<HTMLDivElement>(null)
 
@@ -324,6 +326,13 @@ export function PluginsSettingsTab() {
   }
 
   // ─── Vencord Handlers ──────────────────────────────────────────────────────
+  const refreshEquicord = () => setEquicordRefreshVersion(version => version + 1)
+  const discordModError = (error?: string) => {
+    if (error === 'equicord-conflict') return isDe ? 'Entferne Equicord zuerst aus dieser Discord-Installation.' : 'Remove Equicord from this Discord installation first.'
+    if (error === 'busy') return isDe ? 'Eine Discord-Änderung läuft bereits.' : 'A Discord change is already in progress.'
+    return error || (isDe ? 'Fehler' : 'Error')
+  }
+
   const handleVencordInstall = async () => {
     setActionMessage(null)
     setVencordLogs([])
@@ -337,13 +346,14 @@ export function PluginsSettingsTab() {
           text: isDe ? 'Vencord erfolgreich installiert' : 'Vencord installed successfully'
         })
       } else if (res?.error) {
-        setActionMessage({ type: 'error', text: res.error })
+        setActionMessage({ type: 'error', text: discordModError(res.error) })
       }
     } catch (err: any) {
       setActionMessage({ type: 'error', text: err?.message || 'Fehler' })
     } finally {
       setVencordStatus(prev => ({ ...prev, isInstalling: false }))
       refreshVencord()
+      refreshEquicord()
     }
   }
 
@@ -359,10 +369,12 @@ export function PluginsSettingsTab() {
         })
         refreshVencord()
       } else {
-        setActionMessage({ type: 'error', text: res?.error || 'Fehler' })
+        setActionMessage({ type: 'error', text: discordModError(res?.error) })
       }
     } catch (e: any) {
       setActionMessage({ type: 'error', text: e?.message || 'Fehler' })
+    } finally {
+      refreshEquicord()
     }
   }
 
@@ -378,10 +390,12 @@ export function PluginsSettingsTab() {
         })
         refreshVencord()
       } else {
-        setActionMessage({ type: 'error', text: res?.error || 'Fehler' })
+        setActionMessage({ type: 'error', text: discordModError(res?.error) })
       }
     } catch (e: any) {
       setActionMessage({ type: 'error', text: e?.message || 'Fehler' })
+    } finally {
+      refreshEquicord()
     }
   }
 
@@ -399,13 +413,14 @@ export function PluginsSettingsTab() {
           text: isDe ? 'OpenAsar erfolgreich installiert' : 'OpenAsar installed successfully'
         })
       } else if (res?.error) {
-        setActionMessage({ type: 'error', text: res.error })
+        setActionMessage({ type: 'error', text: discordModError(res.error) })
       }
     } catch (err: any) {
       setActionMessage({ type: 'error', text: err?.message || (isDe ? 'Fehler' : 'Error') })
     } finally {
       setOpenAsarStatus(prev => ({ ...prev, isInstalling: false }))
       refreshOpenAsar()
+      refreshEquicord()
     }
   }
 
@@ -421,13 +436,14 @@ export function PluginsSettingsTab() {
           text: isDe ? 'OpenAsar deinstalliert (Original wiederhergestellt)' : 'OpenAsar uninstalled (Original restored)'
         })
       } else {
-        setActionMessage({ type: 'error', text: res?.error || (isDe ? 'Fehler' : 'Error') })
+        setActionMessage({ type: 'error', text: discordModError(res?.error) })
       }
     } catch (e: any) {
       setActionMessage({ type: 'error', text: e?.message || (isDe ? 'Fehler' : 'Error') })
     } finally {
       setOpenAsarStatus(prev => ({ ...prev, isInstalling: false }))
       refreshOpenAsar()
+      refreshEquicord()
     }
   }
 
@@ -676,7 +692,9 @@ export function PluginsSettingsTab() {
         {/* Action Buttons Row */}
         <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-between flex-wrap gap-2.5">
           <div className="flex items-center gap-2 flex-wrap">
-            {!vencordStatus.isVencordInstalled ? (
+            {vencordStatus.equicordConflict ? (
+              <p className="text-xs text-white/60">{discordModError('equicord-conflict')}</p>
+            ) : !vencordStatus.isVencordInstalled ? (
               <button
                 type="button"
                 onClick={handleVencordInstall}
@@ -775,6 +793,11 @@ export function PluginsSettingsTab() {
           )}
         </AnimatePresence>
       </div>
+
+      <EquicordPluginCard isDe={isDe} refreshVersion={equicordRefreshVersion} onChanged={() => {
+        void refreshVencord()
+        void refreshOpenAsar()
+      }} />
 
       {/* ─── Millennium Minimalist Card ─────────────────────────────────── */}
       <div data-plugin="millennium" className="settings-glass-card bg-white/[0.02] border border-white/[0.06] rounded-2xl p-5 relative overflow-hidden">
@@ -1005,7 +1028,9 @@ export function PluginsSettingsTab() {
         {/* Action Buttons Row */}
         <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-between flex-wrap gap-2.5">
           <div className="flex items-center gap-2 flex-wrap">
-            {!openAsarStatus.isOpenAsarInstalled ? (
+            {openAsarStatus.equicordConflict ? (
+              <p className="text-xs text-white/60">{discordModError('equicord-conflict')}</p>
+            ) : !openAsarStatus.isOpenAsarInstalled ? (
               <>
                 <button
                   type="button"

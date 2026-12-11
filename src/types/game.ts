@@ -1,4 +1,5 @@
 import type { CrosshairConfig } from '../services/crosshairConfig'
+import type { ClipToastPosition } from '../services/clipToastPosition'
 import type { CrosshairFavorite } from '../services/crosshairFavorites'
 import type { CrosshairProfiles } from '../services/crosshairProfiles'
 import type { CrosshairGameId, GameCrosshairs } from '../services/gameCrosshairs'
@@ -8,6 +9,12 @@ import type { FreeGameItem } from './freeGames'
 import type { AutoClipOptions } from './autoClips'
 import type { DownloadLinkStatus } from './downloads'
 import type { AutoLaunchStatus, MainWindowState } from './system'
+import type { AppUpdateResult, AppUpdateState } from './appUpdate'
+import type { EquicordResult, EquicordStatus } from './equicord'
+import type { FriendsPresentation, MotionPreference, SidebarSelection, UIFont, UIScale } from './appearance'
+import type { PetGame, PetView } from './desktopPet'
+import type { EclipseScreenshot, ScreenshotResult } from './screenshot'
+import type { AirPlayQuality } from './airPlay'
 // ─── Installed / Local Games ─────────────────────────────────────────────────
 export interface InstalledGame {
   id: string
@@ -17,6 +24,7 @@ export interface InstalledGame {
   launchUrl: string
   executable?: string
   iconUrl?: string
+  steamLibraryIcon?: { hash: string; dataUrl: string }
   appId?: string
   steamId?: number        // resolved Steam AppID (may come from scan or name lookup)
   installed?: boolean
@@ -82,6 +90,7 @@ export interface VencordStatus {
   latestVersion?: string
   installPath?: string
   isInstalling?: boolean
+  equicordConflict?: boolean
 }
 
 export interface MillenniumStatus {
@@ -101,6 +110,7 @@ export interface OpenAsarStatus {
   latestVersion?: string
   installPath?: string
   isInstalling?: boolean
+  equicordConflict?: boolean
 }
 
 export interface RobloxExperience {
@@ -197,18 +207,20 @@ export interface EclipseClip {
   hasMicAudio?: boolean
   fileSize: number           // in bytes
   createdAt: number          // timestamp in ms
+  protectedFromDeletion?: boolean
   resolution?: string        // e.g. "720p" or "1080p"
   fps?: number               // e.g. 60
   bitrate?: string           // e.g. "10M"
   tags?: string[]
   editDraft?: import('../services/clipEdits').ClipEditDraft
+  outroByDefault?: boolean
 }
 
 export interface ClipCaptureStatus {
   engine?: 'native'; encoder?: string; active?: boolean; errorCode?: string
   gpuScaling?: boolean; hdrTonemapped?: boolean
   width?: number; height?: number; fps?: number
-  gameAudioAvailable?: boolean; micAvailable?: boolean
+  gameAudioAvailable?: boolean; micAvailable?: boolean; micEnabled?: boolean
   micRecovering?: boolean; micError?: string; micErrorDetail?: string
   desktopAudioAvailable?: boolean
   discordAvailable?: boolean
@@ -312,6 +324,7 @@ export interface EclipseFriend {
   username: string
   avatarUrl: string
   status: 'online' | 'offline' | 'ingame'
+  profilePending?: true
   currentGame?: string
   steamProfileUrl?: string
   level?: number
@@ -346,6 +359,7 @@ export interface EclipseFriend {
   bio?: string
   profileAccentColor?: string
   showPlaytime?: boolean
+  showFriendCode?: boolean
   showSteamStats?: boolean
   pinnedGames?: Array<{ id: string; name: string; platform?: 'steam' | 'epic' | 'custom'; steamId?: number | null; playTimeMinutes?: number; lastPlayed?: number }>
   socialDiscord?: string
@@ -400,6 +414,17 @@ export interface AppSettings {
   allDebridKey?: string
   hardwareAcceleration?: boolean
   backgroundLighting?: boolean
+  uiScale?: UIScale
+  uiFont?: UIFont
+  sidebarSelection?: SidebarSelection
+  compactLayout?: boolean
+  motionPreference?: MotionPreference
+  friendsPresentation?: FriendsPresentation
+  petEnabled?: boolean
+  petAlwaysOnTop?: boolean
+  petHideWhileGaming?: boolean
+  petRoam?: boolean
+  petLocalAnswers?: boolean
   autoMinimizeOnGame?: boolean
   autoRestoreOnGameStop?: boolean
 
@@ -414,11 +439,15 @@ export interface AppSettings {
   keyforsteamEnabled?: boolean
   keyforsteamDefaultsVersion?: number
   keyforsteamRegion?: 'de' | 'com' | 'fr' | 'es' | 'it'
+  wandMapsEnabled?: boolean
   desktopNotifications?: boolean
   soundEffects?: boolean
   notificationSound?: string
+  notificationVolume?: number
   chatNotificationPopups?: boolean
   chatNotificationSound?: boolean
+  chatNotificationPreset?: string
+  chatNotificationVolume?: number
   chatMutedFriends?: import('./notifications').MutedChats
   username: string
   avatarUrl: string
@@ -448,6 +477,7 @@ export interface AppSettings {
   discordRpcShowVersion?: boolean
   overlayPerformance: boolean
   overlayPerformanceHotkey?: string
+  screenshotHotkey?: string
   overlayGeneralAlwaysOn?: boolean
   overlayMetrics: {
     mirrored?: boolean
@@ -475,15 +505,19 @@ export interface AppSettings {
   }
   overlayClipNotification?: boolean
   overlayClipToastColor?: string
+  overlayClipToastPosition?: ClipToastPosition
   overlayControllerStreamOnly?: boolean
   overlayControllerStreamWindow?: boolean
   overlayControllerStreamPos?: 'bottom_right' | 'bottom_left' | 'top_right' | 'top_left'
   overlayControllerStreamScale?: number
   overlayStreamQuality?: '1440p60' | '1080p60' | '1080p30' | '720p60' | '720p30'
+  airPlayVolume?: number
+  airPlayReceiverQuality?: AirPlayQuality | null
   crosshairConfig: CrosshairConfig
   crosshairFavorites?: CrosshairFavorite[]
   crosshairProfiles?: CrosshairProfiles
   overlayGameCrosshairs?: GameCrosshairs
+  gameProfiles?: import('../services/gameProfiles').GameProfiles
   quickAccess?: import('../services/quickAccess').QuickAccessSettings
   quickAccessLocations?: import('../services/quickAccess').QuickAccessLocations
   overlayCS2Stats?: boolean
@@ -528,6 +562,8 @@ export interface AppSettings {
   accountRecoveryError?: string
   accountRecoveryErrorCode?: string
   socialApiUrl?: string
+  profileShowFriendCode?: boolean
+  profileBlurFriendCode?: boolean
   profileShowPlaytime?: boolean
   profileShowSteamStats?: boolean
   profileShowSteamBackground?: boolean
@@ -548,8 +584,19 @@ export interface AppSettings {
 }
 
 // ─── Electron API (window.electronAPI) ──────────────────────────────────────
+export interface GameStopRequest {
+  name: string
+  startedAt?: number
+  launchUrl?: string
+}
+
 export interface ElectronAPI {
+  getWrappedOverview?: () => Promise<import('../services/wrappedStats').WrappedOverview | undefined>
+  exportWrappedCard?: (request: import('../services/wrappedCardFormat').WrappedCardRequest) => Promise<import('../services/wrappedCardFormat').WrappedCardResult>
+  markWrappedSeen?: (month: string) => Promise<void>
+  wallpaper?: import('./wallpapers').WallpaperApi
   nativeMicrophone?: import('./microphone').NativeMicrophoneAPI
+  voiceEffects?: import('./voiceEffects').VoiceEffectsAPI
   addFriendModalReady?: () => Promise<{success:boolean}>
   addFriendModalClosed?: () => Promise<{success:boolean}>
   clipboard?: { writeText: (value: string) => Promise<{ success: boolean }> }
@@ -568,6 +615,11 @@ export interface ElectronAPI {
   appMode?: 'launcher' | 'clips'
   switchAppMode?: (mode: 'launcher' | 'clips') => Promise<{ success: boolean; error?: string }>
   getWindowState?: () => Promise<MainWindowState>
+  setBigPictureFullscreen?: (enabled: boolean) => Promise<boolean>
+  listScreenshots?: () => Promise<EclipseScreenshot[]>
+  revealScreenshot?: (id: string) => Promise<boolean>
+  getScreenshotShortcut?: () => Promise<string>
+  onScreenshotResult?: (callback: (result: ScreenshotResult) => void) => () => void
   onMemoryPressure?: (callback: () => void) => () => void
   createDesktopShortcut?: () => Promise<{ success: boolean; error?: string }>
   createGameShortcut?: (game: { name: string; installPath?: string; launchUrl?: string; steamId?: number; appId?: string }) => Promise<{ success: boolean; error?: string }>
@@ -575,13 +627,13 @@ export interface ElectronAPI {
   showNativeNotification?: (options: { title: string; body: string; peerId?: string; silent?: boolean }) => Promise<{ success: boolean }>
   scanGames: (options?: { scanUninstalledSteam?: boolean }) => Promise<{ success: boolean; games: InstalledGame[]; error?: string }>
   onScanProgress: (cb: (p: { stage: string; message: string; count: number }) => void) => () => void
-  getCurrentGame: () => Promise<{ name: string; startTime: number } | null>
+  getCurrentGame: () => Promise<{ name: string; startTime: number; exeName?: string } | null>
   registerInstalledGames?: (games: Array<{ name: string; executable: string; steamId?: number }>) => Promise<{ registered: number }>
   launchGame: (launchUrl: string) => Promise<{ success: boolean; error?: string }>
   uninstallGame?: (game: { id: string; name: string; installPath?: string; launchUrl?: string; steamId?: number; appId?: string; platform?: string }) => Promise<{ success: boolean; error?: string; uninstallerLaunched?: boolean; trashed?: boolean }>
-  stopGame: () => Promise<{ success: boolean; error?: string }>
+  stopGame: (request: GameStopRequest) => Promise<{ success: boolean; error?: string }>
   onGameStopped: (callback: () => void) => () => void
-  onGameStarted?: (callback: (data: { name: string; startTime: number }) => void) => () => void
+  onGameStarted?: (callback: (data: { name: string; startTime: number; exeName?: string }) => void) => () => void
   getPlaytime?: () => Promise<Record<string, { name: string; playTimeMinutes: number; lastPlayed: number; steamId?: number }>>
   savePlaytime?: (db: any) => Promise<boolean>
   addPlaytime?: (gameIdOrName: string, minutes: number, name?: string, steamId?: number) => Promise<any>
@@ -595,6 +647,7 @@ export interface ElectronAPI {
   onCPSUpdate?: (cb: (data: { lmb: number; rmb: number; total: number; buttonClicked?: 'lmb' | 'rmb' }) => void) => () => void
   onRLScoreboardToggle?: (callback: (open: boolean) => void) => () => void
   getRLState?: () => Promise<import('./rocketLeague').RLRankData>
+  onRLMMRUpdate?: (callback: (data: import('./rocketLeague').RLRankData) => void) => () => void
   resetRLSession?: () => Promise<{ success: boolean }>
   getOverlayState?: () => Promise<{ gameData: any; isEditMode: boolean; editGameData: any; visible?:boolean; rendererReady?:boolean; pendingClipToast?:any }>
   startOverlayEdit: (game?: CrosshairGameId) => Promise<void>
@@ -608,8 +661,15 @@ export interface ElectronAPI {
   onClipSavedToast?: (cb: (data: any) => void) => () => void
   openExeDialog: () => Promise<string | null>
   getSettings: () => Promise<Partial<AppSettings>>
+  desktopPet?: {
+    setLibrary: (games: PetGame[]) => Promise<void>
+    dock: () => Promise<void>
+    onLibraryRequest: (listener: () => void) => () => void
+    onNavigate: (listener: (view: PetView) => void) => () => void
+  }
   socialState?: import('./socialState').SocialStateAPI
   chatNotifications?: import('./notifications').ChatNotificationAPI
+  chatEncryption?: import('./chatEncryption').ChatEncryptionAPI
   setSettings: (data: Partial<AppSettings>) => Promise<{ success: boolean; error?: string }>
   onSettingsUpdate?: (cb: (settings: Partial<AppSettings>) => void) => () => void
   openPath: (path: string) => Promise<{ success: boolean; error?: string }>
@@ -666,11 +726,17 @@ export interface ElectronAPI {
   }>
   cancelRequest: (id: string) => void
   getCrosshairImage: (request: { id: string; url: string }) => Promise<{ imageData: string; width: number; height: number; animated: boolean; frames: number } | { error: 'limits' | 'invalid' | 'unavailable' }>
-  prefetchArtwork?: (request: { id: string; url: string }) => Promise<boolean>
+  coverCache?: boolean
+  prefetchArtwork?: (request: { id: string; url: string; storeCover?: boolean }) => Promise<boolean>
   openUrl: (url: string, fallbackUrl?: string) => Promise<any>
+  detectSteamProfile?: () => Promise<string | null>
 
   // Friends Window
   openFriendsWindow: () => Promise<void>
+  onOpenFriendsDrawer?: (listener: () => void) => () => void
+  onThemeInstallRequest?: (callback: (theme: import('./theme').CustomTheme) => void) => (() => void)
+  getPendingTheme?: () => Promise<import('./theme').CustomTheme | null>
+  friendsWindowReady?: () => void
   closeFriendsWindow: () => Promise<void>
   openSteamMonitorWindow?: () => Promise<void>
   closeSteamMonitorWindow?: () => Promise<void>
@@ -686,10 +752,10 @@ export interface ElectronAPI {
   onShowFriendProfileModal: (callback: (friendId: string) => void) => () => void
 
   // Auto Updater
-  checkUpdate: () => Promise<void>
-  downloadUpdate: (url?: string) => Promise<any>
-  installUpdate: () => Promise<{ success: boolean; error?: string }>
-  onUpdaterEvent: (callback: (payload: { status: string; data?: any }) => void) => () => void
+  getUpdaterStatus: () => Promise<AppUpdateState>
+  checkUpdate: () => Promise<AppUpdateResult>
+  installUpdate: () => Promise<AppUpdateResult>
+  onUpdaterStatus: (callback: (state: AppUpdateState) => void) => () => void
 
   // Hardware Specs
   getHardwareSpecs?: () => Promise<{ cpu: string; gpu: string; ram: string; display: string; os: string } | null>
@@ -716,6 +782,7 @@ export interface ElectronAPI {
     analyzeClip: (clipId: string) => Promise<ClipAnalysis>
     setCaptureActive?: (active: boolean) => Promise<boolean>
     deleteClip: (clipId: string) => Promise<{ success: boolean; error?: string }>
+    setProtected: (clipId: string, enabled: boolean) => Promise<{ success: boolean; error?: string }>
     updateMeta: (payload: { clipId: string; title: string; tags?: string[] }) => Promise<{ success: boolean; meta?: any; error?: string }>
     shareConfig: () => Promise<{configured:boolean;maxBytes:number}>
     shareLinks: (filePath:string) => Promise<{id:string;url:string;expires:number;title:string}[]>
@@ -762,6 +829,7 @@ export interface ElectronAPI {
     getSources: () => Promise<Array<{ id: string; name: string; thumbnail: string; appIcon: string | null }>>
     setTitle: (title: string) => Promise<{ success: boolean }>
     setResolution: (width: number, height: number) => Promise<{ success: boolean }>
+    airPlay?: import('./airPlay').AirPlayApi
     onGameUpdate: (callback: (data: { gameName: string | null; title: string }) => void) => () => void
   }
 
@@ -805,6 +873,13 @@ export interface ElectronAPI {
     openFolder: () => Promise<{ success: boolean; error?: string }>
     onLog: (callback: (log: string) => void) => () => void
     onStatus: (callback: (status: string) => void) => () => void
+  }
+
+  equicord?: {
+    getStatus: () => Promise<EquicordStatus>
+    install: () => Promise<EquicordResult>
+    repair: () => Promise<EquicordResult>
+    uninstall: () => Promise<EquicordResult>
   }
 
   // Millennium Steam Mod Manager

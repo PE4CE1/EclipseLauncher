@@ -1,5 +1,5 @@
-.eclipse-toast-position{position:fixed;right:20px;bottom:20px;z-index:999999;pointer-events:none;display:grid;gap:10px;width:min(368px,calc(100vw - 32px));user-select:none}
-.eclipse-toast{position:relative;grid-area:1/1;display:flex;align-items:flex-start;gap:12px;padding:16px 35px 17px 16px;overflow:hidden;pointer-events:auto;border:1px solid #ffffff16;border-radius:15px;background:linear-gradient(125deg,#202022,#131315 70%);box-shadow:0 12px 38px #0007;color:#f1f1f2;font-family:Inter,sans-serif;text-align:left}
+.eclipse-toast-position{position:fixed;right:20px;bottom:20px;z-index:999999;pointer-events:none;display:grid;gap:10px;width:min(368px,calc(var(--layout-viewport-width, 100dvw) - 32px));user-select:none}
+.eclipse-toast{position:relative;grid-area:1/1;display:flex;align-items:flex-start;gap:12px;padding:16px 35px 17px 16px;overflow:hidden;pointer-events:auto;border:1px solid #ffffff16;border-radius:15px;background:linear-gradient(125deg,#202022,#131315 70%);box-shadow:0 12px 38px #0007;color:#f1f1f2;font-family:var(--eclipse-ui-font,Inter),sans-serif;text-align:left}
 .eclipse-toast-icon{position:relative;display:grid;place-items:center;flex:none;width:39px;height:39px;border:1px solid #e5a76726;border-radius:12px;background:#e5a7670b;color:#e5b889}
 .eclipse-toast[data-type=success] .eclipse-toast-icon{color:#78cfac;border-color:#78cfac26;background:#78cfac0b}
 .eclipse-toast[data-type=error] .eclipse-toast-icon{color:#ef9999;border-color:#ef999926;background:#ef99990b}

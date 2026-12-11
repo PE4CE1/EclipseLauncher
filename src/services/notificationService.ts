@@ -1,9 +1,10 @@
 import { useGameStore } from '../store/gameStore'
 import { useUIStore } from '../store/uiStore'
-import { playNotificationSound } from './soundService'
-import type { EclipseFriend } from '../types/game'
+import { DEFAULT_CHAT_NOTIFICATION_SOUND, DEFAULT_NOTIFICATION_SOUND, getNotificationVolume, playNotificationSound } from './soundService'
+import type { AppSettings, EclipseFriend } from '../types/game'
 import type { ChatThread } from './friendChat'
 import { chatIsMuted } from './chatNotifications'
+import { chatMessagePreview } from './chatPresentation'
 
 export interface NotificationOptions {
   title?: string
@@ -13,16 +14,46 @@ export interface NotificationOptions {
   duration?: number
 }
 
+export const INHERIT_NOTIFICATION_SOUND = 'inherit'
+
+export function getChatNotificationPreferences(settings: Partial<AppSettings>) {
+  const preset = settings.chatNotificationPreset === INHERIT_NOTIFICATION_SOUND
+    ? settings.notificationSound || DEFAULT_NOTIFICATION_SOUND
+    : settings.chatNotificationPreset || DEFAULT_CHAT_NOTIFICATION_SOUND
+  const volume = getNotificationVolume(settings.chatNotificationVolume)
+  return {
+    popup: settings.desktopNotifications !== false && settings.chatNotificationPopups !== false,
+    sound: settings.soundEffects !== false && settings.chatNotificationSound !== false && preset !== 'silent' && volume > 0,
+    preset,
+    volume,
+  }
+}
+
+export function previewChatNotification() {
+  const settings = useGameStore.getState().settings
+  const { popup, sound, preset, volume } = getChatNotificationPreferences(settings)
+  const de = settings.language === 'de'
+  if (popup) {
+    useUIStore.getState().showNotification(
+      de ? 'So sehen deine Nachrichten von Freunden aus.' : 'This is how messages from friends will appear.',
+      'info', 'Eclipse', 6000, { kind: 'message', preview: true, private: true },
+    )
+  }
+  if (sound) playNotificationSound(preset, volume)
+}
+
 let lastChatSoundAt = -Infinity
 export async function sendChatNotification(friend: EclipseFriend, thread: ChatThread) {
   const settings = useGameStore.getState().settings, uid = settings.userUid || ''
-  if (!uid || thread.senderId === uid || chatIsMuted(settings, uid, friend.id)) return
-  const popup = settings.desktopNotifications !== false && settings.chatNotificationPopups !== false
-  const sound = settings.soundEffects !== false && settings.chatNotificationSound !== false
-  const body = [...thread.text].slice(0, 240).join('')
+  if (!uid || thread.deleted || thread.senderId === uid || chatIsMuted(settings, uid, friend.id)) return
+  const { popup, sound, preset, volume } = getChatNotificationPreferences(settings)
+  const preview = thread.locked
+    ? (settings.language === 'de' ? 'Neue verschlüsselte Nachricht' : 'New encrypted message')
+    : chatMessagePreview(thread.text, settings.language === 'de')
+  const body = [...preview].slice(0, 240).join('')
   if (sound && Date.now() - lastChatSoundAt >= 1200) {
     lastChatSoundAt = Date.now()
-    playNotificationSound(settings.notificationSound || 'eclipse_calm')
+    playNotificationSound(preset, volume)
   }
   if (!popup) return
   const display = () => {
@@ -58,6 +89,6 @@ export async function sendAppNotification({
 
   // 2. Play Audio Cue with user's chosen preset
   if (playSound && soundEnabled) {
-    playNotificationSound(settings.notificationSound || 'eclipse_calm')
+    playNotificationSound(settings.notificationSound, settings.notificationVolume)
   }
 }

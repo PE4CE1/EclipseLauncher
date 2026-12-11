@@ -1,6 +1,7 @@
 import { openExternalPath } from './externalLaunch'
 import { ipcMain } from './ipcSecurity'
 import { downloadServiceFile } from './serviceDownload'
+import { findDiscordTargets } from './discordModState'
 import { BrowserWindow, shell } from 'electron'
 import { spawn } from 'child_process'
 import * as path from 'path'
@@ -31,11 +32,16 @@ export interface VencordStatus {
   latestVersion?: string
   installPath?: string
   isInstalling?: boolean
+  equicordConflict?: boolean
 }
 
 let isCurrentlyInstalling = false
 let cachedLatestVersion: string = 'v1.15.4'
 let lastVersionFetchTime = 0
+
+function hasEquicordConflict(): boolean {
+  return findDiscordTargets(undefined, 'vencord')[0]?.mod === 'equicord'
+}
 
 /**
  * Returns the Vencord data directory (%APPDATA%\Vencord)
@@ -264,7 +270,8 @@ function runCommandWithLogs(
  */
 export async function getVencordStatus(): Promise<VencordStatus> {
   const isDiscordInstalled = checkDiscordInstalled()
-  const isVencordInstalled = checkVencordInstalled()
+  const equicordConflict = hasEquicordConflict()
+  const isVencordInstalled = !equicordConflict && checkVencordInstalled()
   const latestVersion = await fetchLatestVencordVersion()
   const installedVer = isVencordInstalled ? getInstalledVencordVersion() : undefined
 
@@ -275,6 +282,7 @@ export async function getVencordStatus(): Promise<VencordStatus> {
     latestVersion,
     installPath: getVencordDir(),
     isInstalling: isCurrentlyInstalling,
+    equicordConflict,
   }
 }
 
@@ -289,6 +297,7 @@ export function initVencordIPC(getWindows: () => BrowserWindow[]) {
 
   // 2. Install Vencord
   ipcMain.handle('vencord:install', async () => {
+    if (hasEquicordConflict()) return { success: false, error: 'equicord-conflict' }
     if (isCurrentlyInstalling) return { success: false, error: 'Installation läuft bereits' }
     isCurrentlyInstalling = true
 
@@ -316,6 +325,7 @@ export function initVencordIPC(getWindows: () => BrowserWindow[]) {
       }
 
       broadcast('installing')
+      if (hasEquicordConflict()) return { success: false, error: 'equicord-conflict' }
       const installRes = await runCommandWithLogs(cliPath, ['-install', '-branch', 'auto'], getWindows)
 
       isCurrentlyInstalling = false
@@ -330,11 +340,14 @@ export function initVencordIPC(getWindows: () => BrowserWindow[]) {
       isCurrentlyInstalling = false
       broadcast('error')
       return { success: false, error: err?.message || 'Unerwarteter Fehler' }
+    } finally {
+      isCurrentlyInstalling = false
     }
   })
 
   // 3. Repair / Update Vencord
   ipcMain.handle('vencord:repair', async () => {
+    if (hasEquicordConflict()) return { success: false, error: 'equicord-conflict' }
     const cliPath = getInstallerCliPath()
     if (!fs.existsSync(cliPath)) {
       const ok = await downloadFile(
@@ -344,11 +357,13 @@ export function initVencordIPC(getWindows: () => BrowserWindow[]) {
       if (!ok) return { success: false, error: 'Download des Vencord-Installers fehlgeschlagen' }
     }
 
+    if (hasEquicordConflict()) return { success: false, error: 'equicord-conflict' }
     return await runCommandWithLogs(cliPath, ['-repair', '-branch', 'auto'], getWindows)
   })
 
   // 4. Uninstall Vencord
   ipcMain.handle('vencord:uninstall', async () => {
+    if (hasEquicordConflict()) return { success: false, error: 'equicord-conflict' }
     const cliPath = getInstallerCliPath()
     if (!fs.existsSync(cliPath)) {
       const ok = await downloadFile(
@@ -358,6 +373,7 @@ export function initVencordIPC(getWindows: () => BrowserWindow[]) {
       if (!ok) return { success: false, error: 'Download des Vencord-Installers fehlgeschlagen' }
     }
 
+    if (hasEquicordConflict()) return { success: false, error: 'equicord-conflict' }
     return await runCommandWithLogs(cliPath, ['-uninstall', '-branch', 'auto'], getWindows)
   })
 

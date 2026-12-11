@@ -1,16 +1,10 @@
 import { net } from 'electron'
 
-const HOSTS = new Set(['shared.fastly.steamstatic.com', 'shared.akamai.steamstatic.com', 'cdn.cloudflare.steamstatic.com'])
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024
+import { isPublicSteamImage } from '../src/services/coverCacheUrl'
 
-export function isPublicSteamImage(raw: unknown): raw is string {
-  if (typeof raw !== 'string' || raw.length > 4096) return false
-  try {
-    const url = new URL(raw)
-    return url.protocol === 'https:' && HOSTS.has(url.hostname) && !url.port && !url.username && !url.password
-      && /^\/(?:store_item_assets\/)?steam\/apps\/\d+\/[\w./-]+\.(?:jpe?g|png|webp|avif)$/i.test(url.pathname)
-  } catch { return false }
-}
+export { isPublicSteamImage }
+
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
 /** Fill Chromium's encoded image cache without browser CORS probes or bitmap decoding. */
 export async function prefetchSteamImage(url: string, signal?: AbortSignal): Promise<boolean> {

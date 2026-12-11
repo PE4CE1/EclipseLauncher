@@ -44,7 +44,8 @@ const STEAM_ICON_HASHES: Record<number, string> = {
   "1623730": "f5523077a8f4c923c2e8d8c17794b3319035fa73",
   "2195250": "d01e05e0fb8e77c790c699b4fa0a9559cf80d16d",
   "2357570": "da42bd294c941d5947b1bc2c2b2efa1313d36a91",
-  "2669320": "f6c4988f3e7b965451a3d9fca34014585d1754e2"
+  "2669320": "f6c4988f3e7b965451a3d9fca34014585d1754e2",
+  "3240220": "8355a7bbdb704f727bfba80ec56bc7228991338e"
 }
 const knownSteamIcon = (appId: number) => steamIconUrl(appId, STEAM_ICON_HASHES[appId])
 
@@ -59,8 +60,8 @@ export const GAME_ARTWORK_MAP: Record<string, { appId?: number; imageUrl?: strin
     imageUrl: knownSteamIcon(271590)
   },
   'grand theft auto v enhanced': {
-    appId: 271590,
-    imageUrl: knownSteamIcon(271590)
+    appId: 3240220,
+    imageUrl: knownSteamIcon(3240220)
   },
   'fivem': {
     appId: 271590,
@@ -141,9 +142,13 @@ export const GAME_ARTWORK_MAP: Record<string, { appId?: number; imageUrl?: strin
     appId: 359550,
     imageUrl: knownSteamIcon(359550)
   },
+  'war thunder': {
+    appId: 236390,
+    imageUrl: 'https://warthunder.com/i/favicons/android-icon-192x192.png'
+  },
   'dead by daylight': {
     appId: 381210,
-    imageUrl: knownSteamIcon(381210)
+    imageUrl: 'https://deadbydaylight.com/icons/icon-512x512.png?v=fbd76f6989a420b074b576f2982448d5'
   },
   'team fortress 2': {
     appId: 440,
@@ -175,7 +180,6 @@ export interface DiscordBaseContext {
   download?: DownloadActivity
   largeImageKey?: string
   largeImageText?: string
-  processId?: number
 }
 
 let activeContext: DiscordBaseContext | null = null
@@ -184,6 +188,8 @@ let isAnimationEnabled = false
 let animFrame = 0
 let contextRevision = 0
 let contextKey = ''
+let nextGameArtworkLookup = 0
+const isSteamMiniIcon = (url?: string) => !!url?.startsWith('https://shared.fastly.steamstatic.com/community_assets/images/apps/')
 const cleanText = (value: string, size = 128) => Array.from(value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()).slice(0, size).join('')
 const imageUrl = (value?: string) => {
   if (!value) return undefined
@@ -208,7 +214,6 @@ function activityFor(context: DiscordBaseContext): DiscordActivity {
   return {
     name: context.type === 'game' && !privacy ? `${cleanText(context.gameName || 'a Game', 115)} with Eclipse` : 'Eclipse',
     statusDisplayType: 0,
-    processId: context.type === 'game' && !privacy ? context.processId : undefined,
     details: cleanText(details), state: cleanText(state),
     ...(context.type === 'game' && context.startTime ? { startTimestamp: new Date(context.startTime) } : {}),
     largeImageKey: privacy ? ECLIPSE_LOGO_GIF_URL : context.largeImageKey || ECLIPSE_LOGO_GIF_URL,
@@ -246,23 +251,43 @@ export function setDiscordEnabled(value: boolean) {
   if (!enabled) clearDiscordActivity()
 }
 
-export function setDiscordActivity(gameName: string, startTime: number, isPrivacyMode = false, style: 'clipping' | 'playing' = 'clipping', appId?: string | number, customIconUrl?: string, customState?: string, customSmallIconUrl?: string, customSmallText?: string, isAnimated = false, processId?: number) {
+export function setDiscordActivity(gameName: string, startTime: number, isPrivacyMode = false, style: 'clipping' | 'playing' = 'clipping', appId?: string | number, customIconUrl?: string, customState?: string, customSmallIconUrl?: string, customSmallText?: string, isAnimated = false) {
   if (!enabled || typeof gameName !== 'string' || !gameName.trim()) return
   const time = Number.isFinite(startTime) && startTime > 0 ? Math.min(startTime, Date.now()) : Date.now()
-  const key = JSON.stringify(['game', gameName, time, isPrivacyMode, style, appId, customIconUrl, customState, customSmallIconUrl, customSmallText, isAnimated, processId])
-  if (key === contextKey) { connection.refresh(); return }
+  const key = JSON.stringify(['game', gameName, time, isPrivacyMode, style, appId, customIconUrl, customState, customSmallIconUrl, customSmallText, isAnimated])
+  if (key === contextKey) {
+    connection.refresh()
+    if (!isPrivacyMode && activeContext?.type === 'game' && !imageUrl(customIconUrl) &&
+      (activeContext.largeImageKey === ECLIPSE_LOGO_GIF_URL || (activeContext.appId && isSteamMiniIcon(activeContext.largeImageKey)))) {
+      resolveGameArtwork(gameName, activeContext.appId)
+    }
+    return
+  }
   contextKey = key
-  const revision = ++contextRevision
-  const name = gameName.toLowerCase().replace(/[™®©]/g, '').trim(), mapped = GAME_ARTWORK_MAP[name]
-  const steamAppId = Number(appId || mapped?.appId)
-  const artwork = isPrivacyMode ? undefined : imageUrl(customIconUrl) ||
-    (Number.isSafeInteger(steamAppId) && steamAppId > 0 && steamAppId !== mapped?.appId ? knownSteamIcon(steamAppId) : imageUrl(mapped?.imageUrl))
-  const lookup = () => Number.isSafeInteger(steamAppId) && steamAppId > 0 ? fetchSteamGameIcon(steamAppId) : searchSteamArtwork(gameName)
-  activeContext = { type: 'game', gameName, startTime: time, isPrivacyMode, style, appId, customIconUrl, customState, customSmallIconUrl, customSmallText, processId, largeImageKey: artwork || ECLIPSE_LOGO_GIF_URL, largeImageText: gameName }
+  contextRevision++
+  nextGameArtworkLookup = 0
+  const name = gameName.replace(/[™®©]/g, '').normalize('NFKC').trim().toLowerCase()
+  const mapped = GAME_ARTWORK_MAP[name]
+  const explicitId = Number(appId)
+  const steamAppId = Number.isSafeInteger(explicitId) && explicitId > 0 ? explicitId : mapped?.appId
+  const matchingArtwork = mapped && (!mapped.appId || steamAppId === mapped.appId) ? mapped.imageUrl : undefined
+  const artwork = isPrivacyMode ? undefined : imageUrl(customIconUrl) || imageUrl(matchingArtwork) || (steamAppId && knownSteamIcon(steamAppId))
+  activeContext = { type: 'game', gameName, startTime: time, isPrivacyMode, style, appId: steamAppId, customIconUrl, customState, customSmallIconUrl, customSmallText, largeImageKey: artwork || ECLIPSE_LOGO_GIF_URL, largeImageText: gameName }
   isAnimationEnabled = isAnimated
   publish(); syncAnimationTicker()
-  if (!isPrivacyMode && !artwork) void lookup().then(found => {
+  if (!isPrivacyMode && (!artwork || (!customIconUrl && steamAppId && isSteamMiniIcon(artwork)))) resolveGameArtwork(gameName, steamAppId)
+}
+
+function resolveGameArtwork(gameName: string, appId?: string | number) {
+  if (Date.now() < nextGameArtworkLookup) return
+  nextGameArtworkLookup = Date.now() + 40_000
+  const revision = contextRevision
+  const steamAppId = Number(appId)
+  const lookup = Number.isSafeInteger(steamAppId) && steamAppId > 0 ? fetchSteamGameIcon(steamAppId) : searchSteamArtwork(gameName)
+  void lookup.then(found => {
     if (!found || !enabled || revision !== contextRevision || activeContext?.type !== 'game') return
+    nextGameArtworkLookup = Date.now() + 6 * 60 * 60_000
+    if (found.imageUrl === activeContext.largeImageKey) return
     activeContext = { ...activeContext, largeImageKey: found.imageUrl }
     publish()
   }).catch(() => {})

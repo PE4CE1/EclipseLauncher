@@ -23,9 +23,9 @@ function fixture(t, behavior = () => 'load', overrides = {}) {
   }
   t.after(() => { global.Image = previousImage })
   const mocks = {
-    './steamArtwork': { getSteamArtwork: async () => null, isSteamArtworkUrl: () => false },
+    './steamArtwork': { getSteamArtwork: async () => null, isSteamAppIconUrl: () => false, isSteamArtworkUrl: () => false },
     './relatedArtwork': { getRelatedArtwork: async () => null },
-    './assetHelper': { ROBLOX_POSTER: 'roblox.png', getPlaceholderCover: name => `data:image/svg+xml,${name}`, getPlaceholderHero: name => `data:image/svg+xml,wide-${name}` },
+    './assetHelper': { ROBLOX_POSTER: 'roblox.png', getHeaderUrl: id => 'https://cdn.akamai.steamstatic.com/steam/apps/' + id + '/header.jpg', getPlaceholderCover: name => `data:image/svg+xml,${name}`, getPlaceholderHero: name => `data:image/svg+xml,wide-${name}` },
     './steamService': { extractAppIdFromPlaceholder: name => Number(/^appid_(\d+)$/.exec(name)?.[1]) || undefined, KNOWN_GAME_PREVIEWS: {} },
     ...overrides,
   }
@@ -39,6 +39,29 @@ function fixture(t, behavior = () => 'load', overrides = {}) {
 }
 
 const game = id => ({ id: `steam_${id}`, appId: String(id), name: `Game ${id}`, platform: 'steam', installPath: '', launchUrl: '' })
+
+test('startup prepares the exact sidebar image and the sidebar reuses it without repeating requests', async t => {
+  const hash = '8dbc71957312bbd3baea65848b545be9eae2a355'
+  const remote = `https://shared.fastly.steamstatic.com/community_assets/images/apps/730/${hash}.jpg`
+  const local = { hash, dataUrl: 'data:image/jpeg;base64,/9j/' }
+  const { art, startup, urls } = fixture(t, () => 'load', {
+    './steamArtwork': {
+      getSteamArtwork: async id => id === 730 ? { icon: remote } : { header: 'https://example.com/header.jpg' },
+      isSteamAppIconUrl: (url, id) => id === 730 && url === remote,
+      isSteamArtworkUrl: () => false,
+    },
+  })
+  const entries = [game(730), { ...game(1234), steamLibraryIcon: local }, { ...game(480), iconUrl: 'https://example.com/header.jpg' }]
+  const progress = []
+  await startup.prepareStartupLibrary({ getGames: () => entries, getSidebarGames: () => entries, signal: new AbortController().signal, onProgress: value => progress.push(value) })
+  assert.ok(progress.some(value => value.stage === 'icons' && value.completed === 3))
+  assert.deepEqual(art.getCachedLibraryArtwork(entries[0], 'sidebar'), { url: remote, isWide: false, fallback: false })
+  assert.deepEqual(art.getCachedLibraryArtwork(entries[1], 'sidebar'), { url: local.dataUrl, isWide: false, fallback: false })
+  assert.equal(art.getCachedLibraryArtwork(entries[2], 'sidebar').url, '')
+  const total = urls.length
+  await art.resolveLibraryArtwork(entries[0], undefined, 'sidebar')
+  assert.equal(urls.length, total)
+})
 
 test('storage artwork retries hashed assets and verified parent artwork without changing library posters', async t => {
   const parentHeader = 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/3883570/hash/header.jpg'

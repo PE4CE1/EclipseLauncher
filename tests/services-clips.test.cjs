@@ -64,6 +64,8 @@ test('native replay files save through real FFmpeg without copying a clip-sized 
   const event={sender},data=fs.readFileSync(input)
   const result=await handlers.get('clips:save')(event,{nativeSnapshotId:'native-fixture',title:'Disk replay',gameTitle:'Fixture',duration:1,resolution:'360p',fps:30,bitrate:'2M',thumbnailDataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII='})
   assert.equal(result.success,true,result.error)
+  assert.equal(result.clip.outroByDefault, true)
+  assert.equal((await handlers.get('clips:list')())[0].outroByDefault, true)
   assert.equal(result.clip.width,640);assert.equal(result.clip.height,360)
   assert.ok(result.clip.duration>.9&&result.clip.duration<1.2)
   assert.match(result.clip.thumbnailUrl,/^local-media:\/\//)
@@ -84,6 +86,23 @@ test('legacy base64 thumbnails migrate once to files without changing their byte
   assert.deepEqual(fs.readFileSync(path.join(clipsDirectory,'clip_legacy.thumb.jpg')),image)
   assert.ok(fs.statSync(path.join(directory,'clips_metadata.json')).size<1000)
   assert.equal((await handlers.get('clips:list')())[0].thumbnailUrl,clips[0].thumbnailUrl)
+})
+
+test('clip protection persists and blocks native deletion until explicitly removed', async t => {
+  const { handlers, directory, clipsDirectory } = clipsFixture(t)
+  fs.mkdirSync(clipsDirectory, { recursive: true })
+  const video = path.join(clipsDirectory, 'clip_video.mp4')
+  fs.writeFileSync(video, 'protected video')
+  const metadata = path.join(directory, 'clips_metadata.json')
+  fs.writeFileSync(metadata, JSON.stringify({ clip_alias: { id: 'clip_alias', fileName: 'clip_video.mp4', title: 'Favorite', createdAt: 1 } }))
+  assert.equal(handlers.get('clips:set-protected')({}, 'clip_alias', true).success, true)
+  assert.equal(JSON.parse(fs.readFileSync(metadata, 'utf8')).clip_alias.protectedFromDeletion, true)
+  assert.equal((await handlers.get('clips:list')())[0].protectedFromDeletion, true)
+  for (const clipId of ['clip_alias', 'clip_video']) assert.equal((await handlers.get('clips:delete')({}, clipId)).success, false)
+  assert.equal(fs.readFileSync(video, 'utf8'), 'protected video')
+  assert.equal(handlers.get('clips:set-protected')({}, 'clip_alias', false).success, true)
+  assert.equal((await handlers.get('clips:delete')({}, 'clip_alias')).success, true)
+  assert.equal(fs.existsSync(video), false)
 })
 
 test('unchanged clip metadata is parsed once and external file updates invalidate that cache',async t=>{
@@ -112,6 +131,29 @@ test('a rename committed during thumbnail migration is preserved in the list and
   assert.equal(result[0].title,'After rename')
   const metadata=JSON.parse(fs.readFileSync(path.join(directory,'clips_metadata.json'),'utf8'))
   assert.equal(metadata.clip_rename.title,'After rename');assert.match(metadata.clip_rename.thumbnailUrl,/^local-media:\/\//)
+})
+
+test('legacy recycle-bin clips with existing media return to the library with their drafts and audio', async t => {
+  const { handlers, directory, clipsDirectory } = clipsFixture(t)
+  const video = path.join(clipsDirectory, 'clip_replay.mp4')
+  const mic = path.join(clipsDirectory, 'clip_replay.mic.wav')
+  fs.writeFileSync(video, 'video')
+  fs.writeFileSync(mic, 'microphone')
+  const draft = { version: 1, state: { title: 'Edited title', start: 1, end: 5 } }
+  const trash = { directory: clipsDirectory, deletedAt: Date.now(), videoSignature: 'legacy' }
+  fs.writeFileSync(path.join(directory, 'clips_metadata.json'), JSON.stringify({
+    clip_replay: { id: 'clip_replay', title: 'Edited title', gameTitle: 'Rocket League', fileName: 'clip_replay.mp4', micFileName: 'clip_replay.mic.wav', editDraft: draft, trash },
+    clip_missing: { id: 'clip_missing', title: 'Already purged', fileName: 'clip_missing.mp4', trash },
+  }))
+  const clips = await handlers.get('clips:list')({})
+  assert.deepEqual(clips.map(clip => clip.id), ['clip_replay'])
+  assert.deepEqual(clips[0].editDraft, draft)
+  assert.equal(clips[0].micFileName, 'clip_replay.mic.wav')
+  assert.equal(await fs.promises.readFile(mic, 'utf8'), 'microphone')
+  assert.equal('trash' in clips[0], false)
+  assert.equal((await handlers.get('clips:delete')({}, clips[0].id)).success, true)
+  assert.equal(fs.existsSync(video), false)
+  assert.equal(fs.existsSync(mic), false)
 })
 
 test('only replay hotkeys are registered while full recording is unavailable', t => {

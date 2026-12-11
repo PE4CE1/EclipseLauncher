@@ -17,8 +17,8 @@
   pointer-events: none;
   opacity: 0;
   background-image:
-    radial-gradient(ellipse at 18% 12%, #48210f16, transparent 60%),
-    radial-gradient(ellipse at 92% 85%, #3d180e12, transparent 62%);
+    radial-gradient(ellipse at 18% 12%, rgb(var(--eclipse-light-shadow, 72 33 15) / 0.08627), transparent 60%),
+    radial-gradient(ellipse at 92% 85%, rgb(var(--eclipse-light-shadow, 61 24 14) / 0.07059), transparent 62%);
   transition: opacity 700ms cubic-bezier(.22,.61,.36,1);
 }
 .launcher-atmosphere[data-visible] { opacity: 1; }
@@ -40,8 +40,8 @@
   left: -110px;
   top: -250px;
   background:
-    radial-gradient(ellipse 46% 34% at 50% 50%, #d759222d, #a13a1c1f 30%, #64230e12 54%, transparent 92%),
-    radial-gradient(ellipse 36% 23% at 53% 55%, #b63e1b1a, #64210f0c 42%, transparent 92%);
+    radial-gradient(ellipse 46% 34% at 50% 50%, rgb(var(--eclipse-light-hot, 215 89 34) / 0.17647), rgb(var(--eclipse-light-hot, 161 58 28) / 0.12157) 30%, rgb(var(--eclipse-light-shadow, 100 35 14) / 0.07059) 54%, transparent 92%),
+    radial-gradient(ellipse 36% 23% at 53% 55%, rgb(var(--eclipse-light-hot, 182 62 27) / 0.10196), rgb(var(--eclipse-light-shadow, 100 33 15) / 0.04706) 42%, transparent 92%);
   animation-name: launcher-ember-drift;
   animation-duration: 26s;
   animation-delay: -8s;
@@ -50,8 +50,8 @@
   right: -130px;
   bottom: -180px;
   background:
-    radial-gradient(ellipse 46% 34% at 50% 50%, #c652242b, #8e301b1c 32%, #52211310 57%, transparent 92%),
-    radial-gradient(ellipse 35% 23% at 46% 48%, #ad36191a, #6c25100b 42%, transparent 92%);
+    radial-gradient(ellipse 46% 34% at 50% 50%, rgb(var(--eclipse-light-hot, 198 82 36) / 0.16863), rgb(var(--eclipse-light-hot, 142 48 27) / 0.1098) 32%, rgb(var(--eclipse-light-shadow, 82 33 19) / 0.06275) 57%, transparent 92%),
+    radial-gradient(ellipse 35% 23% at 46% 48%, rgb(var(--eclipse-light-hot, 173 54 25) / 0.10196), rgb(var(--eclipse-light-shadow, 108 37 16) / 0.04314) 42%, transparent 92%);
   animation-name: launcher-copper-drift;
   animation-duration: 32s;
   animation-delay: -18s;

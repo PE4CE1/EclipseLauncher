@@ -37,7 +37,7 @@ export function GameCarousel({ title, games, isLoading, id, description, moreLab
   function scroll(direction: 'left' | 'right') {
     if (!scrollRef.current) return
     const row = scrollRef.current
-    const cardWidth = row.firstElementChild?.getBoundingClientRect().width || 176
+    const cardWidth = (row.firstElementChild as HTMLElement | null)?.offsetWidth || 176
     const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0
     const stride = cardWidth + gap
     const amount = Math.max(1, Math.floor(row.clientWidth / stride)) * stride
@@ -77,7 +77,7 @@ export function GameCarousel({ title, games, isLoading, id, description, moreLab
             ))
           : games.map((game, i) => (
               <div key={game.steamId} className="carousel-item" role="listitem">
-                <GameCard game={game} index={i} />
+                <GameCard game={game} index={i} releaseOffscreenArtwork />
               </div>
             ))
         }

@@ -1,0 +1,169 @@
+.wallpaper-player-row small { font-size: 11px; color: #aaa1a0; }
+.wallpaper-settings-trigger > svg { color: #aaa1a0; transition: transform 160ms ease; }
+.wallpaper-settings-trigger[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.wallpaper-settings-trigger:hover { background: #ffffff04; }
+.wallpaper-settings-loading { margin: 0; padding: 14px 16px; color: #a9a09e; font-size: 11px; }
+.wallpaper-gallery { display: grid; gap: 13px; padding: 0 17px 17px; }
+.wallpaper-player-row, .wallpaper-toolbar, .wallpaper-filters, .wallpaper-pagination { display: flex; align-items: center; gap: 8px; }
+.wallpaper-player-row {
+  min-height: 47px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid #ffffff13;
+  border-radius: 8px;
+  background: #ffffff05;
+}
+.wallpaper-player-row > svg { color: var(--eclipse-accent); flex: none; }
+.wallpaper-player-row > div:first-of-type { display: grid; flex: 1; min-width: 90px; gap: 3px; padding-inline: 3px; }
+.wallpaper-player-row strong { overflow: hidden; color: #ece5e1; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.wallpaper-player-row .app-select-trigger { max-width: min(230px, 100%); }
+.wallpaper-player-row .wallpaper-stop {
+  min-height: 34px;
+  padding-inline: 10px;
+  border-color: #ef9a8b30;
+  background: #ef9a8b0d;
+  color: #f0c3ba;
+}
+.wallpaper-player-row .wallpaper-stop svg { fill: currentColor; }
+.wallpaper-player-row .wallpaper-stop:hover:not(:disabled) { background: #ef9a8b1f; border-color: #ef9a8b60; }
+.wallpaper-player-row .wallpaper-stop:focus-visible { outline: 2px solid #ef9a8b; outline-offset: 2px; }
+.wallpaper-player-row .wallpaper-performance-trigger { min-height: 34px; min-width: 34px; padding: 0; }
+.wallpaper-performance-trigger[aria-expanded="true"] { color: var(--eclipse-accent); border-color: color-mix(in srgb, var(--eclipse-accent) 38%, transparent); }
+.wallpaper-performance {
+  margin-top: 8px;
+  padding: 0 12px;
+  border: 1px solid #ffffff13;
+  border-radius: 8px;
+  background: #ffffff04;
+}
+.wallpaper-performance-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; }
+.wallpaper-performance-row + .wallpaper-performance-row { border-top: 1px solid #ffffff11; }
+.wallpaper-performance-row > div:first-child { display: grid; min-width: 0; gap: 3px; }
+.wallpaper-performance-row strong { color: #ece5e1; font-size: 12px; font-weight: 600; }
+.wallpaper-performance-row small { color: #a9a09e; font-size: 11px; }
+.wallpaper-performance .wallpaper-notice { margin-bottom: 10px; }
+.wallpaper-toolbar, .wallpaper-tabs { flex-wrap: wrap; }
+.wallpaper-tabs { display: flex; flex: 1; gap: 4px; }
+.wallpaper-tabs button { padding: 6px 11px; border: 1px solid transparent; border-radius: 6px; color: #a7a09d; font-size: 12px; }
+.wallpaper-tabs button:hover { color: #f0e9e4; }
+.wallpaper-tabs button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--eclipse-accent) 24%, transparent);
+  color: #f5e8e0;
+  background: color-mix(in srgb, var(--eclipse-accent) 10%, transparent);
+}
+.wallpaper-filters { flex-wrap: wrap; }
+.wallpaper-search {
+  display: flex;
+  flex: 1 1 185px;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding-inline: 9px;
+  border: 1px solid #ffffff18;
+  border-radius: 6px;
+  background: #0a0a0c4d;
+  color: #a99f9b;
+}
+.wallpaper-search:focus-within { border-color: var(--eclipse-accent); }
+.wallpaper-search input { width: 100%; color: #f0e8e3; background: transparent; outline: none; font-size: 12px; }
+.wallpaper-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 8px; }
+.wallpaper-card {
+  display: block;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid #ffffff15;
+  border-radius: 8px;
+  background: #ffffff04;
+  text-align: left;
+  transition: background-color 140ms, border-color 140ms;
+}
+.wallpaper-card:hover, .wallpaper-card:focus-within { border-color: var(--eclipse-accent); background: #ffffff09; }
+.wallpaper-card-open { display: block; width: 100%; text-align: left; }
+.wallpaper-card-action { display: flex; gap: 5px; min-height: 31px; padding: 1px 3px 3px; }
+.wallpaper-card-action .appearance-action { width: 100%; min-height: 27px; padding: 3px 5px; }
+.wallpaper-card-action .wallpaper-favorite-button { width: 28px; flex: none; }
+.wallpaper-card-action .appearance-action:first-child:not(:only-child) { width: auto; flex: 1; }
+.wallpaper-favorite-button[aria-pressed="true"], .wallpaper-filters .appearance-action[aria-pressed="true"] {
+  color: var(--eclipse-accent, #eab28c);
+  border-color: color-mix(in srgb, var(--eclipse-accent, #eab28c) 40%, transparent);
+  background-color: color-mix(in srgb, var(--eclipse-accent, #eab28c) 10%, transparent);
+}
+.wallpaper-favorite-button[aria-pressed="true"] svg { fill: currentColor; }
+.wallpaper-install { border-color: color-mix(in srgb, var(--eclipse-accent) 34%, transparent); }
+.wallpaper-cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  isolation: isolate;
+  aspect-ratio: 16 / 10;
+  border-radius: 5px;
+  color: #989095;
+  background: #121317;
+}
+.wallpaper-cover img { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; opacity: 0; transition: opacity 140ms; }
+.wallpaper-cover img[data-loaded] { opacity: 1; }
+.wallpaper-card-title {
+  display: block;
+  overflow: hidden;
+  padding: 7px 4px 2px;
+  color: #e8e2de;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.wallpaper-card-meta { display: flex; justify-content: space-between; gap: 5px; padding: 2px 4px 4px; color: #a7a0a1; font-size: 10px; }
+.wallpaper-card-meta small { color: var(--eclipse-accent); font-size: inherit; }
+.wallpaper-notice, .wallpaper-empty { padding: 12px; border-radius: 7px; color: #bdb1ad; background: #ffffff05; font-size: 12px; }
+.wallpaper-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.wallpaper-pagination { justify-content: center; color: #b9b1ae; font-size: 11px; font-variant-numeric: tabular-nums; }
+.wallpaper-settings button:disabled, .wallpaper-preview-dialog button:disabled { opacity: .43; cursor: default; }
+.wallpaper-preview-dialog { width: min(790px, calc(var(--layout-viewport-width, 100dvw) - 36px)); max-height: calc(var(--layout-viewport-height, 100dvh) - 36px); margin: auto; padding: 0; border: 1px solid #ffffff20; border-radius: 15px; color: #f4ede7; background: #18171a; box-shadow: 0 24px 80px #0008; }
+.wallpaper-preview-dialog[open] { animation: wallpaper-dialog-in 240ms cubic-bezier(.16,1,.3,1) both; }
+.wallpaper-preview-dialog::backdrop { background: #08080bc2; animation: wallpaper-backdrop-in 190ms ease-out both; }
+.wallpaper-preview-body { display: grid; gap: 12px; padding: 16px; }
+.wallpaper-preview-body header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.wallpaper-preview-body header > div { min-width: 0; }
+.wallpaper-preview-body h3 { margin: 0 0 3px; font-size: 19px; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+.wallpaper-preview-body h3 + *, .wallpaper-preview-body small, .wallpaper-preview-body p { font-size: 12px; color: #b9afac; }
+.wallpaper-preview-body p { margin: 0; overflow-wrap: anywhere; }
+.wallpaper-preview-stage { display: grid; overflow: hidden; aspect-ratio: 16 / 9; max-height: 55dvh; border: 1px solid #ffffff0d; border-radius: 9px; background: radial-gradient(ellipse at center, #222024, #0d0d10 85%); }
+.wallpaper-preview-stage .wallpaper-cover, .wallpaper-preview-video { width: 100%; height: 100%; min-height: 0; max-height: inherit; aspect-ratio: auto; border-radius: 0; background: transparent; }
+.wallpaper-preview-stage .wallpaper-cover img, .wallpaper-preview-video { object-fit: contain; }
+.wallpaper-file-location {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  border: 1px solid #ffffff12;
+  border-radius: 8px;
+  background: #ffffff04;
+}
+.wallpaper-file-location > div { display: grid; flex: 1 1 230px; min-width: 0; gap: 4px; }
+.wallpaper-file-location strong { color: #e4dbd6; font-size: 11px; font-weight: 600; }
+.wallpaper-file-location code { color: #b9afac; font-size: 11px; overflow-wrap: anywhere; user-select: text; }
+.wallpaper-preview-body footer { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding-top: 11px; border-top: 1px solid #ffffff11; }
+.wallpaper-preview-body footer .appearance-action { min-height: 34px; }
+.wallpaper-delete-confirm { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:9px; border-radius:6px; background:#ff8b7810; color:#e4bfb8; font-size:12px; }
+.wallpaper-delete-confirm span { flex:1; }
+.wallpaper-preview-body footer .wallpaper-apply {
+  min-height: 38px;
+  padding-inline: 14px;
+  border-color: #ffffff38;
+  background-color: color-mix(in srgb, #f7f2ee 55%, var(--eclipse-accent, #eab28c));
+  color: #191417;
+  font-size: 12px;
+  font-weight: 700;
+}
+.wallpaper-preview-body footer .wallpaper-apply:hover:not(:disabled) {
+  background-color: color-mix(in srgb, #fff 70%, var(--eclipse-accent, #eab28c));
+}
+.wallpaper-preview-body footer .wallpaper-apply:focus-visible { outline: 2px solid #fbede3; outline-offset: 3px; }
+@keyframes wallpaper-dialog-in { from { opacity: 0; transform: translateY(11px) scale(.978); } to { opacity: 1; transform: none; } }
+@keyframes wallpaper-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .wallpaper-preview-dialog[open], .wallpaper-preview-dialog::backdrop { animation: none; }
+  .wallpaper-card, .wallpaper-cover img, .wallpaper-settings-trigger > svg { transition: none; }
+}

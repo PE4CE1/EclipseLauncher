@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { virtualRows, type VirtualRows } from '../../services/virtualRows'
+import { layoutRect, layoutViewport } from '../../services/layoutCoordinates'
 
 interface Props<T> {
   items: T[]
@@ -49,10 +50,11 @@ export function WindowedGrid<T>({items, scrollRef, resetKey, className, children
       const first = [...root.children].find(node => !node.hasAttribute('data-grid-spacer')) as HTMLElement | undefined
       if (!first) return
       const style = getComputedStyle(root)
-      rowHeight = first.getBoundingClientRect().height
+      const { scale } = layoutViewport()
+      rowHeight = layoutRect(first, scale).height
       columns = style.gridTemplateColumns.split(' ').filter(Boolean).length || 1
       gap = Number.parseFloat(style.rowGap) || 0
-      offset = root.getBoundingClientRect().top - scroll.getBoundingClientRect().top - scroll.clientTop + scroll.scrollTop
+      offset = layoutRect(root, scale).top - layoutRect(scroll, scale).top - scroll.clientTop + scroll.scrollTop
       update()
     }
     const onScroll = () => {

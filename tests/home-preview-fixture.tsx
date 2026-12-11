@@ -1,7 +1,9 @@
 import { createRoot } from 'react-dom/client'
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { HomeView } from '../src/components/home/HomeView'
+import { HomeViewScene } from '../src/components/home/HomeViewScene'
+import { WrappedFeature } from '../src/components/eclipse/WrappedFeature'
+import { useWrappedStore } from '../src/store/wrappedStore'
 import { CURATED_HERO_GAMES } from '../src/hooks/useGames'
 import { useGameStore } from '../src/store/gameStore'
 import { useUIStore } from '../src/store/uiStore'
@@ -19,6 +21,7 @@ useGameStore.getState().updateSettings({language:'de',welcomeCompleted:true,keyf
 Object.assign(window,{__homeFixture:{
   settings:()=>useGameStore.getState().settings,
   language:(language:'de'|'en')=>useGameStore.getState().updateSettings({language}),
+  navigate:(view:'home'|'settings')=>useUIStore.getState().setActiveView(view),
   selection:()=>useUIStore.getState().selectedGameId,
   closeGame:()=>useUIStore.getState().goBack(),
   expireFeed:()=>client.resetQueries({queryKey:['steam','home-discovery']}),
@@ -26,13 +29,26 @@ Object.assign(window,{__homeFixture:{
   expireCalendar:()=>client.resetQueries({queryKey:['steam','release-calendar']}),
   ageDiscovery:()=>{for (const query of client.getQueryCache().findAll()) if (query.queryKey[0]==='steam' && ['home-discovery','home-recommendations','release-calendar'].includes(String(query.queryKey[1])) && query.state.data) client.setQueryData(query.queryKey,query.state.data,{updatedAt:Date.now()-20*60_000})},
 }})
+const realNow = Date.now
+
 function Fixture() {
+  const active = useUIStore(state => state.activeView === 'home')
+  const covered = useUIStore(state => state.isGameModalOpen)
   const [focused,setFocused] = useState(true)
+  const [wrappedReady,setWrappedReady] = useState(false)
   Object.assign((window as any).__homeFixture,{
+    enableWrapped: (now: number) => { Date.now = () => now; useWrappedStore.setState({ previewEnabled: true }); setWrappedReady(true) },
+    advanceWrapped: (now: number, ticking = false) => {
+      const start = realNow()
+      Date.now = ticking ? () => now + realNow() - start : () => now
+      useWrappedStore.setState({ previewEnabled: false })
+      window.dispatchEvent(new Event('focus'))
+    },
+    offerWrapped: () => { const overview = useWrappedStore.getState().overview; if (overview) useWrappedStore.setState({ overview: { ...overview, pending: true } }) },
     focus:(value:boolean)=>{setFocused(value);document.documentElement.classList.toggle('performance-mode',!value);window.dispatchEvent(new Event(value?'focus':'blur'))},
   })
   return <main className="launcher-shell" data-atmosphere data-unfocused={!focused || undefined} style={{height:'100vh',position:'relative',background:'#09090b'}}>
-    <HomeView /><TopBar />
+    <Suspense fallback={null}><HomeViewScene active={active} covered={covered} /></Suspense><TopBar />{wrappedReady && <WrappedFeature ready />}
   </main>
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={client}><Fixture /></QueryClientProvider>)

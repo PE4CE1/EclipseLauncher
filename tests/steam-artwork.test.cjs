@@ -22,6 +22,24 @@ test('Steam asset metadata resolves hash-based portraits without guessing filena
   assert.equal(parseSteamArtwork(730,{...assets(730),library_capsule:'../../evil.jpg',hero_capsule:'https://evil.test/a.jpg',library_hero:null,header:null}),null)
 })
 
+test('Steam app icons are scoped to their app ID and refresh legacy cached artwork only when needed', async t => {
+  const hash = '8dbc71957312bbd3baea65848b545be9eae2a355'
+  let calls = 0
+  const { load, storage } = fixture(t, async () => {
+    calls++
+    return { ok: true, json: async () => ({ response: { store_items: [{ appid: 730, assets: { community_icon: hash } }] } }) }
+  })
+  const artwork = load()
+  const previous = artwork.parseSteamArtwork(730, assets(730))
+  storage.set('eclipse_steam_artwork_v1', JSON.stringify([[730, previous, Date.now() + 60000]]))
+  assert.equal((await artwork.getSteamArtwork(730)).poster, previous.poster)
+  assert.equal(calls, 0)
+  const { icon } = await artwork.getSteamArtwork(730, true)
+  assert.equal(calls, 1)
+  assert.ok(artwork.isSteamAppIconUrl(icon, 730))
+  assert.equal(artwork.isSteamAppIconUrl(icon, 420), false)
+  assert.equal(artwork.parseSteamArtwork(730, { community_icon: 'https://example.com/icon.jpg' }), null)
+})
 test('visible artwork requests are deduplicated and batched with no more than two Store requests at once',async t=>{
   let active=0,maximum=0,calls=0
   const releases=[]

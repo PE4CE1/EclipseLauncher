@@ -4,6 +4,19 @@ const { normalizeCrosshair } = loader('src/services/crosshairConfig.ts')
 const { rememberCrosshair } = loader('src/services/crosshairProfiles.ts')
 const { buildOverlayData, hasDesktopWidgets } = loader('electron/overlayState.ts')
 const design = (preset, offsetX = 0) => normalizeCrosshair({ preset, offsetX })
+const { selectGameProcess } = loader('electron/gameDetection.ts')
+
+test('an active per-game overlay survives a competing background game and a shipping process handoff', () => {
+  const competing = { name: 'Background game', exe: 'background.exe', pid: 333 }
+  for (const [name, exe] of [['VALORANT', 'valorant-win64-shipping.exe'], ['Fortnite', 'fortniteclient-win64-shipping.exe'], ['Counter-Strike 2', 'cs2.exe']]) {
+    const running = { name, exe, pid: 222 }
+    const active = { name, exeName: exe, startTime: 1000 }
+    assert.equal(selectGameProcess([competing, running], new Set([exe]), active, 222, 5000, true), running)
+    const replacement = { ...running, pid: 444 }
+    assert.equal(selectGameProcess([competing, replacement], new Set([exe]), active, 222, 5000, true), replacement)
+    assert.equal(selectGameProcess([competing], new Set([exe]), active, 222, 5000, true), competing)
+  }
+})
 
 test('game crosshairs recognize canonical names and exact game binaries without matching launchers or other Counter-Strike versions', () => {
   for (const [game, id] of [

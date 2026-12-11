@@ -338,13 +338,12 @@ const LibraryListCard = React.memo(function LibraryListCard({
 
 export function LibraryView() {
   const { t, locale } = useTranslation()
-  const { library, removeFromLibrary, toggleFavorite, favoriteIds, installedGames, setInstalledGames, activeGame, stopPlaySession } = useGameStore(useShallow(({ library, removeFromLibrary, toggleFavorite, favoriteIds, installedGames, setInstalledGames, activeGame, stopPlaySession }) => ({ library, removeFromLibrary, toggleFavorite, favoriteIds, installedGames, setInstalledGames, activeGame, stopPlaySession })))
-  const { launchGame, addCustomGame } = useScanner()
+  const { library, removeFromLibrary, toggleFavorite, favoriteIds, installedGames, setInstalledGames, activeGame, stoppingGame } = useGameStore(useShallow(({ library, removeFromLibrary, toggleFavorite, favoriteIds, installedGames, setInstalledGames, activeGame, stoppingGame }) => ({ library, removeFromLibrary, toggleFavorite, favoriteIds, installedGames, setInstalledGames, activeGame, stoppingGame })))
+  const { launchGame, stopGame, addCustomGame } = useScanner()
   const showNotification = useUIStore(s => s.showNotification)
   const [activeTab, setActiveTab] = useState<TabId>('all')
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [search, setSearch] = useState('')
-  const [killingGameId, setKillingGameId] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   // Combine library + installed games (memoized with deduplication)
@@ -439,19 +438,7 @@ export function LibraryView() {
     launchGame(url, name)
   }, [launchGame])
 
-  const handleStopGame = useCallback(async (gameId: string) => {
-    setKillingGameId(gameId)
-    try {
-      if (window.electronAPI?.stopGame) {
-        await window.electronAPI.stopGame()
-      }
-    } catch (e) {
-      console.error('[LibraryView] Stop game error:', e)
-    } finally {
-      stopPlaySession()
-      setKillingGameId(null)
-    }
-  }, [stopPlaySession])
+  const handleStopGame = useCallback(() => { void stopGame(activeGame) }, [activeGame, stopGame])
 
   // Self-heal: attempt to resolve missing steam IDs once without loops
   const resolvedRef = useRef<Set<string>>(new Set())
@@ -657,7 +644,7 @@ export function LibraryView() {
                 activeGame.id === game.launchUrl ||
                 activeGame.id === game.id
               ))
-              const isKillingThis = killingGameId === game.id
+              const isKillingThis = isPlaying && stoppingGame === activeGame?.name
 
               return (
                 <LibraryGridCard
@@ -689,7 +676,7 @@ export function LibraryView() {
                 activeGame.id === game.launchUrl ||
                 activeGame.id === game.id
               ))
-              const isKillingThis = killingGameId === game.id
+              const isKillingThis = isPlaying && stoppingGame === activeGame?.name
 
               return (
                 <LibraryListCard

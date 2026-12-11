@@ -15,16 +15,17 @@ export function parseNativeMicrophones(output: string): NativeMicrophoneDevice[]
       ? [{ deviceId: 'wasapi:' + id, label, default: current === '1' }] : []
   })
 }
+export async function listNativeMicrophoneDevices() {
+  if (process.platform !== 'win32' || !fs.existsSync(helper())) return { supported: false, inputs: [] }
+  const output = await new Promise<string>((resolve, reject) => execFile(helper(), ['--list-inputs'], { windowsHide: true, timeout: 5000, maxBuffer: 256 * 1024, encoding: 'utf8' }, (error, value) => error ? reject(error) : resolve(value)))
+  return { supported: true, inputs: parseNativeMicrophones(output) }
+}
 export function initMicrophoneCapture() {
   ipcMain.on?.('microphone:ack', (event, id: string, sequence: number) => {
     const session = sessions.get(id)
     if (session?.owner === event.sender && Number.isSafeInteger(sequence)) session.pending.delete(sequence)
   })
-  ipcMain.handle('microphone:list', async () => {
-    if (process.platform !== 'win32' || !fs.existsSync(helper())) return { supported: false, inputs: [] }
-    const output = await new Promise<string>((resolve, reject) => execFile(helper(), ['--list-inputs'], { windowsHide: true, timeout: 5000, maxBuffer: 256 * 1024, encoding: 'utf8' }, (error, value) => error ? reject(error) : resolve(value)))
-    return { supported: true, inputs: parseNativeMicrophones(output) }
-  })
+  ipcMain.handle('microphone:list', listNativeMicrophoneDevices)
   ipcMain.handle('microphone:stop', (event, id: string) => { const session = sessions.get(id); if (session?.owner === event.sender) session.stop() })
   ipcMain.handle('microphone:start', async (event, id: string, deviceId: string) => {
     if (process.platform !== 'win32' || typeof id !== 'string' || !/^[a-f\d-]{36}$/i.test(id) || sessions.has(id) || typeof deviceId !== 'string'

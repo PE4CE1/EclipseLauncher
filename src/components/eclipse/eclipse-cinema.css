@@ -1,5 +1,5 @@
 .eclipse-countdown-layer{position:fixed;inset:0;z-index:999999;background:#00000017;isolation:isolate}
-.eclipse-countdown{position:absolute;top:42px;left:16px;width:min(420px,calc(100vw - 32px));max-height:calc(100vh - 60px);overflow:auto;background:radial-gradient(ellipse at 0 0,#4723115c,transparent 60%),#121112ed;backdrop-filter:blur(24px);border:1px solid #b77e4038;border-radius:14px;box-shadow:0 16px 55px #0008;color:#eee5dd;font-family:Inter,'Segoe UI',sans-serif}
+.eclipse-countdown{position:absolute;top:42px;left:16px;width:min(420px,calc(var(--layout-viewport-width, 100dvw) - 32px));max-height:calc(var(--layout-viewport-height, 100dvh) - 60px);overflow:auto;background:radial-gradient(ellipse at 0 0,#4723115c,transparent 60%),#121112ed;backdrop-filter:blur(24px);border:1px solid #b77e4038;border-radius:14px;box-shadow:0 16px 55px #0008;color:#eee5dd;font-family:var(--eclipse-ui-font,Inter),'Segoe UI',sans-serif}
 .eclipse-countdown header{display:flex;align-items:center;gap:12px;padding:21px 20px 18px;border-bottom:1px solid #ffffff0b}
 .eclipse-countdown-emblem{width:35px;height:35px;flex-shrink:0;border-radius:50%;border:1.5px solid #f1a04e;background:#090808;box-shadow:0 0 14px #d9762229,inset 0 0 10px #f1a04e12}
 .eclipse-countdown h2{font-size:14px;font-weight:650;letter-spacing:-.025em;margin:0}

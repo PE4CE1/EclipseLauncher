@@ -1,6 +1,7 @@
 import { ipcMain } from './ipcSecurity'
 import { isHttpUrl } from './securityPolicy'
 import { prefetchSteamImage } from './artworkPrefetch'
+import { prefetchCachedCover } from './coverCacheProtocol'
 import { fetchCrosshairImage } from './crosshairLibraryService'
 import { CrosshairWebpError } from '../src/services/crosshairWebp'
 
@@ -10,6 +11,8 @@ export interface TextRequest {
   method?: 'GET' | 'HEAD'
   headers?: Record<string, string>
 }
+
+type ArtworkRequest = TextRequest & { storeCover?: boolean }
 
 const MAX_RESPONSE_BYTES = 24 * 1024 * 1024
 const MAX_REQUESTS_PER_WINDOW = 24
@@ -71,7 +74,7 @@ export async function requestText(payload: TextRequest, signal?: AbortSignal) {
 }
 
 export function initNetworkIPC(): void {
-  const request = async (event: Electron.IpcMainInvokeEvent, payload: TextRequest, image: boolean | 'crosshair' = false) => {
+  const request = async (event: Electron.IpcMainInvokeEvent, payload: ArtworkRequest, image: boolean | 'crosshair' = false) => {
     if (!payload || typeof payload.id !== 'string' || !/^[\w-]{1,100}$/.test(payload.id)) throw new Error('Invalid request ID')
     const prefix = `${event.sender.id}:`
     if (!trackedWindows.has(event.sender)) {
@@ -88,7 +91,10 @@ export function initNetworkIPC(): void {
     const controller = new AbortController()
     requests.set(key, controller)
     try {
-      return image === 'crosshair' ? await fetchCrosshairImage(payload.url, controller.signal) : image ? await prefetchSteamImage(payload.url, controller.signal) : await requestText(payload, controller.signal)
+      if (image === 'crosshair') return await fetchCrosshairImage(payload.url, controller.signal)
+      if (!image) return await requestText(payload, controller.signal)
+      if (payload.storeCover === true && await prefetchCachedCover(payload.url, controller.signal)) return true
+      return await prefetchSteamImage(payload.url, controller.signal)
     } catch (error) {
       // Cancelling obsolete work is normal. Rejecting an invoke makes Electron
       // print an error stack even when the renderer already handled the abort.
@@ -100,7 +106,7 @@ export function initNetworkIPC(): void {
     }
   }
   ipcMain.handle('network:request', (event, payload: TextRequest) => request(event, payload))
-  ipcMain.handle('artwork:prefetch', (event, payload: TextRequest) => request(event, payload, true))
+  ipcMain.handle('artwork:prefetch', (event, payload: ArtworkRequest) => request(event, payload, true))
   ipcMain.handle('crosshair:image', (event, payload: TextRequest) => request(event, payload, 'crosshair'))
   ipcMain.on('network:cancel', (event, id: string) => {
     if (typeof id === 'string') requests.get(`${event.sender.id}:${id}`)?.abort()

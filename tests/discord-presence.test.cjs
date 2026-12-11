@@ -415,7 +415,7 @@ test('VALORANT and Dead by Daylight use application icons while experience icons
   rpc.setDiscordActivity('VALORANT', 900_000); await flush()
   assert.match(f.writes.at(-1).activity.largeImageKey, /cbf4460132cdfeb2a97fad5f9dd25ba0bc058f76-128x128\.png$/)
   rpc.setDiscordActivity('Dead by Daylight', 900_000, false, 'playing', 381210); await f.time.advance(4000)
-  assert.match(f.writes.at(-1).activity.largeImageKey, /community_assets\/images\/apps\/381210\/[a-f0-9]+\.jpg$/)
+  assert.match(f.writes.at(-1).activity.largeImageKey, /^https:\/\/deadbydaylight\.com\/icons\/icon-512x512\.png\?/)
   assert.doesNotMatch(f.writes.at(-1).activity.largeImageKey, /header|logo\.png/)
   rpc.setDiscordActivity('Fixture Experience', 900_000, false, 'playing', undefined, 'https://example.com/experience.png')
   await f.time.advance(4000)

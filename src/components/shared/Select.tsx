@@ -1,6 +1,7 @@
 import { Children, Fragment, forwardRef, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
+import { layoutRect, layoutViewport } from '../../services/layoutCoordinates'
 import './select.css'
 
 interface Option { value: string; label: string; disabled: boolean; group?: string; data: Record<string, unknown> }
@@ -31,7 +32,9 @@ export const Select = forwardRef<HTMLSelectElement, Props>(function Select({ chi
   const native = useRef<HTMLSelectElement | null>(null), anchor = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null)
   const generated = useId(), menuId = generated + '-options', [draft, setDraft] = useState(String(value ?? defaultValue ?? ''))
   const [open, setOpen] = useState(false), [present, setPresent] = useState(false)
-  const [position, setPosition] = useState({ left: 0, top: 0, width: 180, maxHeight: 320, above: false })
+  const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number; above: boolean }>(
+    { left: 0, top: 0, width: 180, maxHeight: 320, above: false },
+  )
   const [label, setLabel] = useState<string>()
   const options = useMemo(() => entries(children), [children]), typed = useRef({ text: '', time: 0 })
   const groups = useMemo(() => {
@@ -59,11 +62,14 @@ export const Select = forwardRef<HTMLSelectElement, Props>(function Select({ chi
     if (!open) return
     if (disabled) { close(); return }
     const place = () => {
-      const rect = anchor.current?.getBoundingClientRect(); if (!rect) return
+      if (!anchor.current) return
+      const { scale, width: viewportWidth, height: viewportHeight } = layoutViewport()
+      const rect = layoutRect(anchor.current, scale)
       const labelWidth = Math.min(420, Math.max(160, ...options.map(option => option.label.length * 6.2 + 44)))
-      const width = Math.min(Math.max(rect.width, labelWidth), window.innerWidth - 24), below = window.innerHeight - rect.bottom - 12
+      const width = Math.min(Math.max(rect.width, labelWidth), viewportWidth - 24), below = viewportHeight - rect.bottom - 12
       const above = below < 180 && rect.top > below, maxHeight = Math.max(40, Math.min(340, above ? rect.top - 18 : below - 6))
-      setPosition({ left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)), top: above ? rect.top - 6 : rect.bottom + 6, width, maxHeight, above })
+      setPosition({ left: Math.max(12, Math.min(rect.left, viewportWidth - width - 12)), top: above ? undefined : rect.bottom + 6,
+        bottom: above ? viewportHeight - rect.top + 6 : undefined, width, maxHeight, above })
     }
     place(); setPresent(true)
     const scroll = (event: Event) => { if (!(event.target instanceof Node) || !menu.current?.contains(event.target)) place() }
@@ -108,7 +114,7 @@ export const Select = forwardRef<HTMLSelectElement, Props>(function Select({ chi
     }
     if (next >= 0) { event.preventDefault(); buttons[next]?.focus({ preventScroll: true }); buttons[next]?.scrollIntoView({ block: 'nearest' }) }
   }
-  const portalHost = anchor.current?.closest<HTMLElement>(':fullscreen') || document.body
+  const portalHost = anchor.current?.closest<HTMLElement>('[data-bp-popup-host], :fullscreen') || document.body
   return <>
     <select {...props} ref={node => { native.current = node; if (typeof forwarded === 'function') forwarded(node); else if (forwarded) forwarded.current = node }} id={id ? id + '-native' : undefined}
       value={value} defaultValue={defaultValue} disabled={disabled} aria-hidden="true" tabIndex={-1} style={{ display: 'none' }}
@@ -123,8 +129,8 @@ export const Select = forwardRef<HTMLSelectElement, Props>(function Select({ chi
       <span>{selected?.label || ''}</span><ChevronDown size={13} aria-hidden="true"/>
     </button>
     {present && createPortal(<div ref={menu} id={menuId} role="listbox" aria-label={props['aria-label'] || label || props.title} aria-hidden={!open}
-      data-app-select-menu data-state={open ? 'open' : 'closing'} data-above={position.above || undefined} className={`app-select-menu ${menuClassName}`}
-      style={{ left: position.left, top: position.above ? undefined : position.top, bottom: position.above ? window.innerHeight - position.top : undefined, width: position.width, maxHeight: position.maxHeight }} onKeyDown={keyboard}>
+      data-app-select-menu data-bp-native-controls={portalHost.hasAttribute('data-bp-popup-host') || undefined} data-state={open ? 'open' : 'closing'} data-above={position.above || undefined} className={`app-select-menu ${menuClassName}`}
+      style={{ left: position.left, top: position.top, bottom: position.bottom, width: position.width, maxHeight: position.maxHeight }} onKeyDown={keyboard}>
       {groups.map((group, groupIndex) => <div key={groupIndex} role={group.label ? 'group' : undefined} aria-label={group.label}>
         {group.label && <div className="app-select-heading">{group.label}</div>}
         {group.options.map((option, index) =>

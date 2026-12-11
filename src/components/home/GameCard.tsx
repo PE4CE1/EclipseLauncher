@@ -13,9 +13,10 @@ interface GameCardProps {
   game: SteamGame
   index?: number
   onOpen?: () => void
+  releaseOffscreenArtwork?: boolean
 }
 
-export const GameCard = React.memo(function GameCard({ game, onOpen }: GameCardProps) {
+export const GameCard = React.memo(function GameCard({ game, onOpen, releaseOffscreenArtwork }: GameCardProps) {
   const { t, language, locale } = useTranslation()
   const openGameDetails = useUIStore(s => s.openGameDetails)
   const showNotification = useUIStore(s => s.showNotification)
@@ -73,7 +74,7 @@ export const GameCard = React.memo(function GameCard({ game, onOpen }: GameCardP
       tabIndex={0}
       aria-label={game.name}
       onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); if (appId) handleOpenGamePreview(appId) } }}
-      onClick={() => {
+      onClick={event => {
         if (appId) handleOpenGamePreview(appId)
       }}
     >
@@ -81,7 +82,7 @@ export const GameCard = React.memo(function GameCard({ game, onOpen }: GameCardP
         className="store-card-art relative aspect-[2/3] rounded-xl border border-white/5 bg-[#08090d]"
       >
         <div className="absolute inset-0 overflow-hidden rounded-xl bg-[#08090d] select-none">
-          <PosterArt game={{ id: String(appId || game.name), name: game.name, platform: 'steam', steamId: appId, iconUrl: game.headerImage }} />
+          <PosterArt cacheOnDisk releaseOffscreen={releaseOffscreenArtwork} game={{ id: String(appId || game.name), name: game.name, platform: 'steam', steamId: appId, iconUrl: game.headerImage }} />
 
           {/* Hover overlay */}
           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col justify-end p-3 opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-40">

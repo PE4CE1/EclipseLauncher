@@ -9,7 +9,7 @@ export default function ClipsToastApp() {
     document.body.style.background = 'transparent'
     const receive = (data: any) => {
       if (!data || disposed) return
-      setToast({ id: data.id || data.timestamp || Date.now(), title: data.title || 'Highlight Clip', gameTitle: data.gameTitle || 'Gameplay', duration: data.duration || 30, thumbnailUrl: data.thumbnailUrl || data.thumbnailDataUrl, status: data.status, language: data.language, color: data.color || '#ff6600' })
+      setToast({ id: data.id || data.timestamp || Date.now(), title: data.title || 'Highlight Clip', gameTitle: data.gameTitle || 'Gameplay', duration: data.duration || 30, thumbnailUrl: data.thumbnailUrl || data.thumbnailDataUrl, status: data.status, language: data.language, color: data.color || '#ff6600', position: data.position })
     }
     const off = window.electronAPI?.onClipSavedToast?.(data => { revision++; receive(data) })
     // Subscribing first and requesting the snapshot also acknowledges readiness

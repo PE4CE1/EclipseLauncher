@@ -55,11 +55,30 @@
 .hero-pagination--compact>button{position:relative;width:18px;height:18px;background:transparent!important;border-radius:50%;transition:width 180ms ease}
 .hero-pagination--compact>button::after{content:'';position:absolute;left:50%;top:50%;width:4px;height:4px;transform:translate(-50%,-50%);border-radius:3px;background:#ffffff48}
 .hero-pagination--compact>button[aria-current=true]{width:24px}
-.hero-pagination--compact>button[aria-current=true]::after{width:15px;height:4px;background:#dfb18b}
-.hero-pagination--compact>button:hover::after{background:#e4c3a7}
+.hero-pagination--compact>button[aria-current=true]::after{width:15px;height:4px;background:var(--eclipse-accent, #dfb18b)}
+.hero-pagination--compact>button:hover::after{background:var(--eclipse-highlight, #e4c3a7)}
 @media(max-width:760px){.hero-pagination--compact{right:20px;bottom:10px}.home-discovery .hero-copy{bottom:38px}}
 
 .home-discovery .hero-frame--incoming{animation-duration:380ms}
 .home-updates-more{display:flex;align-items:center;gap:7px;font-size:11px;color:#b4947a;margin:20px auto 0;padding:8px 14px;border:1px solid #ffffff12;border-radius:4px}
-.home-updates-more:hover{color:#e0bb9b;border-color:#b9926c44;background:#ffffff03}
+.home-updates-more:hover{color:var(--eclipse-highlight, #e0bb9b);border-color:rgb(var(--eclipse-accent-rgb, 185 146 108) / 0.26667);background:#ffffff03}
 @media(max-width:760px){.home-update-card:last-child{grid-column:auto;display:flex}.home-update-card:last-child .home-update-image{aspect-ratio:16/9;min-height:0}}
+
+
+.home-discovery-nav:has(> .home-wrapped-actions) { flex-wrap: wrap; row-gap: 8px; padding-block: 9px; }
+.home-discovery-nav > .home-wrapped-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.home-discovery-nav .home-wrapped-actions button {
+  min-height: 30px;
+  padding: 0 9px;
+  white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--eclipse-accent, #eca473) 25%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--eclipse-accent, #eca473) 9%, transparent);
+  color: var(--eclipse-accent, #eca473);
+  transition: background-color .18s, border-color .18s;
+}
+.home-discovery-nav .home-wrapped-actions button:hover {
+  background: color-mix(in srgb, var(--eclipse-accent, #eca473) 17%, transparent);
+  border-color: color-mix(in srgb, var(--eclipse-accent, #eca473) 42%, transparent);
+}
+.home-discovery-nav .home-wrapped-actions button > svg { opacity: .9; }

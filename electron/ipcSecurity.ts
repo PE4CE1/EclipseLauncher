@@ -3,6 +3,7 @@ import path from 'node:path'
 import { isAllowedExternalUrl, isTrustedRendererUrl } from './securityPolicy'
 import { openExternalApplication } from './externalLaunch'
 import { runProtectedOperation } from './operationBarrier'
+import { isWandMapFrameUrl } from '../src/services/wandMapPolicy'
 
 const distDirectory = path.join(__dirname, '../dist')
 const trustedContents = new WeakSet<WebContents>()
@@ -52,7 +53,11 @@ export function secureAppWindow(window: BrowserWindow): void {
     if (!isTrustedRendererUrl(url, distDirectory, process.env.VITE_DEV_SERVER_URL)) event.preventDefault()
   }
   contents.on('will-navigate', guardNavigation)
-  contents.on('will-redirect', guardNavigation)
+  contents.on('will-redirect', details => {
+    // Wand localizes its public map embeds with a server redirect. Keep the main frame restricted.
+    if (!details.isMainFrame && isWandMapFrameUrl(details.url)) return
+    guardNavigation(details, details.url)
+  })
   contents.setWindowOpenHandler(({ url }) => {
     // Remote pages always open in the system browser, without the launcher preload.
     if (/^https?:/i.test(url) && isAllowedExternalUrl(url)) void openExternalApplication(url).catch(() => {})

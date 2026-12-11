@@ -1,5 +1,6 @@
 export interface ToastDetails {
   kind?: 'message'
+  preview?: boolean
   avatarUrl?: string
   peerId?: string
   ownerUid?: string
@@ -12,6 +13,6 @@ export interface ChatNotificationAPI {
   setMuted: (uid: string, peerId: string, muted: boolean) => Promise<MutedChats>
   onMuted: (callback: (muted: MutedChats) => void) => () => void
   open: (peerId: string) => Promise<void>
-  pending: () => Promise<string | null>
+  pending: (acknowledgedPeer?: string) => Promise<string | null>
   onOpen: (callback: (peerId: string) => void) => () => void
 }

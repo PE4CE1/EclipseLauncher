@@ -26,15 +26,11 @@ const DbGameCard = React.memo(function DbGameCard({ game }: { game: GameDBEntry 
   const openGameDetails = useUIStore(s => s.openGameDetails)
   const appId = game.id
 
-  function handleOpenGamePreview(id: number) {
-    if (id) openGameDetails(id, game.name)
-  }
-
   return (
     <div
       id={`cat-db-${appId}`}
       className="game-card store-game-card group cursor-pointer"
-      onClick={() => { if (appId) handleOpenGamePreview(appId) }}
+      onClick={() => { if (appId) openGameDetails(appId, game.name) }}
     >
       <div 
         className="store-card-art relative aspect-[2/3] rounded-xl border border-white/5 bg-[#090a0f]"

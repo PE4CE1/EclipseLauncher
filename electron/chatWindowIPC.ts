@@ -8,6 +8,8 @@ export function registerChatWindowIPC(ipc: {
   handle(channel: string, listener: (event: { sender: Contents }, ...args: any[]) => unknown): unknown
 }, options: {
   owner: () => Contents | undefined; friends: () => Contents | undefined
+  dock?: () => Contents | undefined
+  focusDock?: () => void
   open: (peer: string) => void
   uid: () => string
   loadMuted: () => MutedChats
@@ -18,8 +20,12 @@ export function registerChatWindowIPC(ipc: {
   const trusted = (sender: Contents) => sender === options.owner() || sender === options.friends()
   const open = (peer: unknown) => {
     if (!validId(peer)) throw Error('Invalid chat')
-    pending = peer; options.open(peer)
-    const target = options.friends(); if (target && !target.isDestroyed()) target.send('chat:open', peer)
+    pending = peer
+    const dock = options.dock?.()
+    if (dock) options.focusDock?.()
+    else options.open(peer)
+    const target = dock ?? options.friends()
+    if (target && !target.isDestroyed()) target.send('chat:open', peer)
   }
   ipc.on('chat:context', ({ sender }, context) => {
     if (!trusted(sender) || !context || !validId(context.uid) || (context.peerId !== null && !validId(context.peerId))) return
@@ -47,6 +53,13 @@ export function registerChatWindowIPC(ipc: {
     tail = work.catch(() => {}); return work
   })
   ipc.handle('chat:open', ({ sender }, peer) => { if (!trusted(sender)) throw Error('Invalid chat window'); open(peer) })
-  ipc.handle('chat:pending', ({ sender }) => { if (sender !== options.friends()) return null; const peer = pending; pending = null; return peer })
+  ipc.handle('chat:pending', ({ sender }, acknowledgedPeer?: string) => {
+    if (sender !== (options.dock?.() ?? options.friends())) return null
+    if (acknowledgedPeer !== undefined) {
+      if (pending === acknowledgedPeer) pending = null
+      return null
+    }
+    return pending
+  })
   return { open }
 }

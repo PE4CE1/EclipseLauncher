@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { useQueryClient } from '@tanstack/react-query'
+import { warmHomeStartup } from '../../services/homeStartupArtwork'
 import { Check, Play } from 'lucide-react'
-import { UpdateCard } from '../updates/UpdateCard'
-import { updateNotes, updatePercent } from '../../services/updatePresentation'
 import { useGameStore } from '../../store/gameStore'
 import { useScanner } from '../../hooks/useScanner'
 import { useTranslation } from '../../hooks/useTranslation'
-import { checkStartupUpdates, isNewerVersion, type AppReleaseInfo } from '../../services/updateService'
 import { useLaunchOverlay } from './LaunchOverlay'
 import { prepareStartupLibrary, waitForStartupMinimum } from '../../services/startupLibrary'
+import { getSidebarGameDetails, SIDEBAR_GAME_LIMIT, sortSidebarGames } from '../../services/sidebarGames'
 
 interface SplashViewProps {
   onComplete: () => void
@@ -27,27 +27,19 @@ export function SplashView({ onComplete }: SplashViewProps) {
   const scanMessage = useGameStore(state => state.scanMessage)
   const { scan } = useScanner()
   const { language } = useTranslation()
+  const queryClient = useQueryClient()
 
   const [autoScanEnabled] = useState(getInitialAutoScan)
   const [userClickedStart, setUserClickedStart] = useState(false)
   const [progress, setProgress] = useState(10)
   const [statusText, setStatusText] = useState(
-    language === 'de' ? 'Prüfe auf Updates...' : 'Checking for updates...'
+    language === 'de' ? 'Bereite deine Bibliothek vor …' : 'Preparing your library…'
   )
   const [isDone, setIsDone] = useState(false)
   const isFinishedRef = useRef(false)
   const sequenceRunningRef = useRef(false)
-  const foundUpdateRef = useRef<AppReleaseInfo | null>(null)
-  const skipStartupUpdateRef = useRef(false)
   const preparationRef = useRef<AbortController | null>(null)
   const preparingArtworkRef = useRef(false)
-
-  // Update check states
-  const [foundUpdate, setFoundUpdate] = useState<AppReleaseInfo | null>(null)
-  const [isDownloadingUpdate, setIsDownloadingUpdate] = useState(false)
-  const [updateDownloaded, setUpdateDownloaded] = useState(false)
-  const [updateError, setUpdateError] = useState('')
-  const [updateDownloadProgress, setUpdateDownloadProgress] = useState(0)
 
   // Local settings toggles for manual start mode
   const [loadSteam, setLoadSteam] = useState(getInitialScanSteam)
@@ -60,44 +52,14 @@ export function SplashView({ onComplete }: SplashViewProps) {
     }
   }
 
-  // Listen for native electron-updater events
-  useEffect(() => {
-    if (window.electronAPI?.onUpdaterEvent) {
-      const unsub = window.electronAPI.onUpdaterEvent(({ status, data }) => {
-        if (status === 'available' && data && isNewerVersion(data.version) && !skipStartupUpdateRef.current && useGameStore.getState().settings.autoCheckUpdates !== false) {
-          const release = {
-            version: data.version || 'New',
-            name: data.releaseName || `Version ${data.version}`,
-            notes: updateNotes(data.releaseNotes),
-            publishedAt: data.releaseDate || '',
-            downloadUrl: '',
-            isNewer: true
-          }
-          foundUpdateRef.current = release
-          setFoundUpdate(release)
-        } else if (status === 'error' && foundUpdateRef.current) {
-          setIsDownloadingUpdate(false)
-          setUpdateError(typeof data === 'string' ? data : 'Update download failed')
-        } else if (status === 'downloading' && typeof data?.percent === 'number') {
-          setIsDownloadingUpdate(true)
-          setUpdateDownloadProgress(updatePercent(data.percent))
-        } else if (status === 'downloaded') {
-          setIsDownloadingUpdate(false)
-          setUpdateDownloaded(true)
-        }
-      })
-      return unsub
-    }
-  }, [])
-
   // Sync external scanner messages if provided
   useEffect(() => {
-    if (scanMessage && !isDone && !foundUpdate && !preparingArtworkRef.current) {
+    if (scanMessage && !isDone && !preparingArtworkRef.current) {
       setStatusText(scanMessage)
     }
-  }, [scanMessage, isDone, foundUpdate])
+  }, [scanMessage, isDone])
 
-  const runProgressSequence = async (skipUpdate = false, forceScan = false) => {
+  const runProgressSequence = async (forceScan = false) => {
     if (sequenceRunningRef.current || isFinishedRef.current) return
     sequenceRunningRef.current = true
     const startedAt = Date.now()
@@ -105,26 +67,9 @@ export function SplashView({ onComplete }: SplashViewProps) {
     preparationRef.current?.abort()
     preparationRef.current = abortController
     preparingArtworkRef.current = false
+    const { launchInLibrary, launchInClips } = useGameStore.getState().settings
+    if (!launchInLibrary && !launchInClips) void warmHomeStartup(queryClient, language, abortController.signal).catch(() => {})
     try {
-      setProgress(10)
-      setStatusText(language === 'de' ? 'Prüfe auf Updates...' : 'Checking for updates...')
-
-      try {
-        const updateCheck = skipUpdate ? null : await checkStartupUpdates(useGameStore.getState().settings.autoCheckUpdates !== false)
-        if (updateCheck && updateCheck.isNewer) {
-          foundUpdateRef.current = updateCheck
-          setFoundUpdate(updateCheck)
-          setStatusText(language === 'de' ? `Update v${updateCheck.version} verfügbar!` : `Update v${updateCheck.version} available!`)
-          // STOP sequence here! The mandatory update modal is now shown.
-          return
-        }
-      } catch (e) {
-        console.warn('[SplashView] Update check error:', e)
-      }
-
-      if (foundUpdateRef.current || abortController.signal.aborted) return
-
-      // 2. Scan manifests & build library
       setProgress(20)
       setStatusText(language === 'de' ? 'Scanne installierte Spiele & erstelle Bibliothek...' : 'Scanning installed games & library...')
 
@@ -142,7 +87,16 @@ export function SplashView({ onComplete }: SplashViewProps) {
           ].filter(game => game && typeof game.name === 'string')
             .map(game => ({ ...game, isFavorite: state.favoriteIds.includes(game.id) || ('isFavorite' in game && game.isFavorite === true) }))
         },
+        getSidebarGames: () => {
+          const state = useGameStore.getState()
+          return sortSidebarGames(state.installedGames, state.activeGame).slice(0, SIDEBAR_GAME_LIMIT)
+            .map(game => ({ ...game, ...getSidebarGameDetails(game) }))
+        },
         onProgress: update => {
+          if (update.stage === 'icons' && update.completed < update.total) {
+            preparingArtworkRef.current = true
+            setStatusText((language === 'de' ? 'Lade Spiel-Icons · ' : 'Loading game icons · ') + update.completed + ' / ' + update.total)
+          }
           if (update.stage === 'covers') {
             preparingArtworkRef.current = true
             setProgress(previous => Math.max(previous, update.total ? 35 + Math.round(update.completed / update.total * 62) : 97))
@@ -154,17 +108,16 @@ export function SplashView({ onComplete }: SplashViewProps) {
       }), libraryViewReady])
       if (abortController.signal.aborted) return
 
-      // 4. Ready Stage
       setProgress(100)
       setIsDone(true)
       setStatusText(result.timedOut || result.failed > 0
         ? (language === 'de' ? 'Bibliothek bereit · Weitere Cover laden bei Bedarf' : 'Library ready · Remaining artwork loads on demand')
         : (language === 'de' ? `Bibliothek bereit · ${result.loaded} Cover geladen` : `Library ready · ${result.loaded} covers loaded`))
       await waitForStartupMinimum(startedAt, abortController.signal)
-      if (!foundUpdateRef.current && !abortController.signal.aborted) finish()
+      if (!abortController.signal.aborted) finish()
     } catch (error) {
       console.error('[SplashView] Library preparation failed:', error)
-      if (!abortController.signal.aborted && !foundUpdateRef.current) {
+      if (!abortController.signal.aborted) {
         setStatusText(language === 'de' ? 'Starte mit deiner gespeicherten Bibliothek…' : 'Starting with your saved library…')
         await waitForStartupMinimum(startedAt, abortController.signal)
         if (!abortController.signal.aborted) finish()
@@ -187,77 +140,14 @@ export function SplashView({ onComplete }: SplashViewProps) {
       scanUninstalledSteam: loadSteam,
       autoScanSplash: autoScanSplash,
     })
-    await runProgressSequence(false, true)
-  }
-
-  const handleStartUpdate = async () => {
-    if (!foundUpdate) return
-    setUpdateError('')
-    setIsDownloadingUpdate(true)
-    setUpdateDownloadProgress(0)
-
-    if (window.electronAPI?.downloadUpdate) {
-      try {
-        const res = await window.electronAPI.downloadUpdate(foundUpdate.downloadUrl || undefined)
-        if (res && res.success === false) {
-          throw new Error(res.error || 'Download failed')
-        }
-      } catch (e) {
-        console.warn('[SplashView] downloadUpdate failed, opening download URL:', e)
-        setIsDownloadingUpdate(false)
-        setUpdateError(e instanceof Error ? e.message : 'Update download failed')
-        if (foundUpdate.downloadUrl && window.electronAPI?.openUrl) {
-          window.electronAPI.openUrl(foundUpdate.downloadUrl)
-        } else if (foundUpdate.downloadUrl) {
-          window.open(foundUpdate.downloadUrl, '_blank')
-        }
-      }
-    } else {
-      setIsDownloadingUpdate(false)
-      setUpdateError('Automatic installation is unavailable')
-      if (window.electronAPI?.openUrl) {
-        window.electronAPI.openUrl(foundUpdate.downloadUrl)
-      } else {
-        window.open(foundUpdate.downloadUrl, '_blank')
-      }
-    }
-  }
-
-  const handleInstallUpdate = async () => {
-    if (window.electronAPI?.installUpdate) {
-      return window.electronAPI.installUpdate()
-    } else if (window.electronAPI?.relaunchApp) {
-      window.electronAPI.relaunchApp()
-    } else {
-      window.location.reload()
-    }
+    await runProgressSequence(true)
   }
 
   const isScanningActive = autoScanEnabled || userClickedStart
 
   const actions = (
         <AnimatePresence mode="wait">
-          {foundUpdate ? (
-            <UpdateCard
-              key="startup-update"
-              language={language}
-              status={updateError ? 'error' : updateDownloaded ? 'downloaded' : isDownloadingUpdate ? 'downloading' : 'available'}
-              version={foundUpdate.version}
-              notes={foundUpdate.notes}
-              publishedAt={foundUpdate.publishedAt}
-              progress={updateDownloadProgress}
-              error={updateError}
-              onDownload={handleStartUpdate}
-              onInstall={handleInstallUpdate}
-              onContinue={() => {
-                skipStartupUpdateRef.current = true
-                foundUpdateRef.current = null
-                setFoundUpdate(null)
-                setUpdateError('')
-                void runProgressSequence(true, userClickedStart)
-              }}
-            />
-          ) : isScanningActive ? (
+          {isScanningActive ? (
             /* ─── State 1: Active Progress & Loading Animation ─── */
             <motion.div 
               key="scanning"
@@ -270,7 +160,7 @@ export function SplashView({ onComplete }: SplashViewProps) {
               {/* Progress Track */}
               <div className="w-full h-1 bg-white/[0.08] rounded-full overflow-hidden relative">
                 <motion.div 
-                  className="absolute left-0 top-0 bottom-0 bg-[#ff9a56] rounded-full shadow-[0_0_12px_rgba(255,255,255,0.7)]"
+                  className="launch-screen__progress-fill absolute left-0 top-0 bottom-0 rounded-full shadow-[0_0_12px_rgba(255,255,255,0.7)]"
                   animate={{ width: `${progress}%` }}
                   transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
                 />
@@ -304,7 +194,7 @@ export function SplashView({ onComplete }: SplashViewProps) {
               className="w-full space-y-3"
             >
               {/* Option 1: Load Steam Library */}
-              <label className="flex items-start p-3 rounded-xl bg-[#170d08] hover:bg-[#21120b] border border-white/10 hover:border-white/20 cursor-pointer transition-all duration-150 group">
+              <label className="launch-screen__option flex items-start p-3 rounded-xl border border-white/10 hover:border-white/20 cursor-pointer transition-all duration-150 group">
                 <div className={`w-4 h-4 rounded mt-0.5 flex items-center justify-center mr-3 transition-colors flex-shrink-0 ${
                   loadSteam ? 'bg-white text-black' : 'bg-transparent border border-white/30 group-hover:border-white/50'
                 }`}>
@@ -327,7 +217,7 @@ export function SplashView({ onComplete }: SplashViewProps) {
               </label>
 
               {/* Option 2: Always Scan Automatically */}
-              <label className="flex items-start p-3 rounded-xl bg-[#170d08] hover:bg-[#21120b] border border-white/10 hover:border-white/20 cursor-pointer transition-all duration-150 group">
+              <label className="launch-screen__option flex items-start p-3 rounded-xl border border-white/10 hover:border-white/20 cursor-pointer transition-all duration-150 group">
                 <div className={`w-4 h-4 rounded mt-0.5 flex items-center justify-center mr-3 transition-colors flex-shrink-0 ${
                   autoScanSplash ? 'bg-white text-black' : 'bg-transparent border border-white/30 group-hover:border-white/50'
                 }`}>
@@ -352,7 +242,7 @@ export function SplashView({ onComplete }: SplashViewProps) {
               {/* Launch Button */}
               <button
                 onClick={handleManualStart}
-                className="w-full mt-2 py-3 bg-[#ff934f] hover:bg-[#ffa569] active:scale-[0.99] text-black rounded-xl font-bold text-xs tracking-wider uppercase flex items-center justify-center gap-2 transition-all shadow-[0_0_20px_rgba(255,113,38,0.15)] cursor-pointer"
+                className="launch-screen__start w-full mt-2 py-3 active:scale-[0.99] text-black rounded-xl font-bold text-xs tracking-wider uppercase flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
                 <Play size={13} className="fill-black text-black" />
                 <span>{language === 'de' ? 'Eclipse starten' : 'Launch Eclipse'}</span>
@@ -362,11 +252,9 @@ export function SplashView({ onComplete }: SplashViewProps) {
         </AnimatePresence>
   )
   useLaunchOverlay({
-    className: `splash-screen-overlay${foundUpdate ? ' launch-screen--update' : ''}`,
-    message: foundUpdate
-      ? (language === 'de' ? 'Ein neues Kapitel steht bereit.' : 'A new chapter is ready.')
-      : isScanningActive ? statusText : (language === 'de' ? 'Bereit für dein nächstes Spiel.' : 'Ready for your next game.'),
-    showLoader: !foundUpdate && isScanningActive,
+    className: 'splash-screen-overlay',
+    message: isScanningActive ? statusText : (language === 'de' ? 'Bereit für dein nächstes Spiel.' : 'Ready for your next game.'),
+    showLoader: isScanningActive,
     children: actions,
   })
   return null

@@ -81,6 +81,33 @@ test('publisher identities remove false Steam IDs while preserving local library
   assert.equal(module.getNonSteamGame('Fortnite Fan Game'), undefined)
 })
 
+test('Minecraft discovery uses official Windows launch entries and falls back to installed Bedrock', async () => {
+  const launcher = 'Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft'
+  const bedrock = 'Microsoft.MinecraftUWP_8wekyb3d8bbwe!Game'
+  const calls = []
+  let apps = [launcher.toLowerCase(), bedrock]
+  const service = loadTs({
+    'node:child_process': { execFile: (_name, _args, _options, callback) => callback(null, apps.join('\r\n')) },
+    'node:fs/promises': { stat: async () => { throw new Error('Not installed') } },
+    './externalLaunch': { spawnExternalApplication: async (...args) => { calls.push(args); return { unref() {} } } },
+  })('electron/minecraft.ts')
+  if (process.platform !== 'win32') {
+    assert.deepEqual(await service.discoverMinecraft(), [])
+    return
+  }
+  const [game] = await service.discoverMinecraft()
+  assert.equal(game.name, 'Minecraft')
+  assert.equal(game.steamId, undefined)
+  assert.equal(game.launchUrl, 'eclipse-game://minecraft/launcher')
+  await service.launchMinecraftGame(game.launchUrl)
+  assert.deepEqual(calls[0][1], [`shell:AppsFolder\\${launcher}`])
+  apps = [bedrock]
+  assert.equal((await service.discoverMinecraft())[0].launchUrl, 'eclipse-game://minecraft/bedrock')
+  await assert.rejects(service.launchMinecraftGame(game.launchUrl), /no longer installed/)
+  await assert.rejects(service.launchMinecraftGame('eclipse-game://minecraft/launcher?app=other'), /Unsupported/)
+  assert.equal(calls.length, 1)
+})
+
 test('native session reconciliation restores an already running game without allowing stale snapshots to overwrite events', async () => {
   const { watchNativeGameSession } = loadTs()('src/services/nativeGameSession.ts')
   const starts = [], stops = []

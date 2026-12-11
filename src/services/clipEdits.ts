@@ -1,4 +1,6 @@
-export interface ClipEditState {
+import { validClipBranding, type ClipBranding } from './clipBranding'
+
+export interface ClipEditState extends ClipBranding {
   title: string
   start: number
   end: number
@@ -13,7 +15,7 @@ export interface ClipEditState {
 
 export interface ClipRange { start: number; end: number }
 
-export interface ClipExportRequest {
+export interface ClipExportRequest extends ClipBranding {
   filePath: string; suggestedName: string; trimStart?: number; trimEnd?: number
   gameVolume?: number; micVolume?: number; discordVolume?: number; desktopVolume?: number; cuts?: ClipRange[]
   output?: 'source' | 'portrait' | 'square'; cropX?: number; maxBytes?: number
@@ -68,12 +70,14 @@ export function normalizeClipEdit(state: ClipEditState, duration: number): ClipE
     ...(state.desktopVolume !== undefined ? { desktopVolume: Math.max(0, Math.min(1, finite(state.desktopVolume, 1))) } : {}),
     ...(state.output && state.output !== 'source' ? { output: state.output } : {}),
     ...(state.cropX !== undefined && state.cropX !== .5 ? { cropX: Math.max(0, Math.min(1, finite(state.cropX, .5))) } : {}),
+    ...(state.watermark === 'left' || state.watermark === 'right' ? { watermark: state.watermark } : {}),
+    ...(state.outro === true ? { outro: true } : {}),
     gameVolume: Math.max(0, Math.min(1, finite(state.gameVolume, 1))),
     micVolume: Math.max(0, Math.min(1, finite(state.micVolume, 1))) }
 }
 
 export function sameClipEdit(a: ClipEditState, b: ClipEditState): boolean {
-  return a.title === b.title && a.start === b.start && a.end === b.end && a.gameVolume === b.gameVolume && a.micVolume === b.micVolume && (a.discordVolume ?? 1) === (b.discordVolume ?? 1) && (a.desktopVolume ?? 1) === (b.desktopVolume ?? 1) && (a.output || 'source') === (b.output || 'source') && (a.cropX ?? .5) === (b.cropX ?? .5) && JSON.stringify(a.cuts || []) === JSON.stringify(b.cuts || [])
+  return a.title === b.title && a.start === b.start && a.end === b.end && a.gameVolume === b.gameVolume && a.micVolume === b.micVolume && (a.discordVolume ?? 1) === (b.discordVolume ?? 1) && (a.desktopVolume ?? 1) === (b.desktopVolume ?? 1) && (a.output || 'source') === (b.output || 'source') && (a.cropX ?? .5) === (b.cropX ?? .5) && a.watermark === b.watermark && !!a.outro === !!b.outro && JSON.stringify(a.cuts || []) === JSON.stringify(b.cuts || [])
 }
 
 export function clampClipPosition(value: number, state: Pick<ClipEditState, 'start' | 'end'>): number {
@@ -92,6 +96,7 @@ export function validateClipDraftInput(input: unknown): { state: ClipEditState; 
       state.gameVolume < 0 || state.gameVolume > 1 || state.micVolume < 0 || state.micVolume > 1) throw new Error('Invalid clip draft')
   if (state.desktopVolume !== undefined && (!Number.isFinite(state.desktopVolume) || state.desktopVolume < 0 || state.desktopVolume > 1) || state.discordVolume !== undefined && (!Number.isFinite(state.discordVolume) || state.discordVolume < 0 || state.discordVolume > 1) || state.output !== undefined && !['source','portrait','square'].includes(state.output) || state.cropX !== undefined && (!Number.isFinite(state.cropX) || state.cropX < 0 || state.cropX > 1)) throw new Error('Invalid clip output options')
   if (state.cuts !== undefined && (!Array.isArray(state.cuts) || state.cuts.length > 100 || state.cuts.some(cut => !cut || !Number.isFinite(cut.start) || !Number.isFinite(cut.end) || cut.start < state.start || cut.end > state.end || cut.end - cut.start < .02))) throw new Error('Invalid clip cuts')
+  if (!validClipBranding(state)) throw new Error('Invalid clip branding')
   const normalized = normalizeClipEdit({ ...state, title: state.title.trim() }, duration)
   if (state.cuts?.length && clipOutputDuration({ ...state, cuts: normalizeClipCuts(state.cuts, state.start, state.end) }) < minimumClipSelection(duration)) throw new Error('Clip cuts remove the entire selection')
   return { sourceDuration: duration, state: normalized }

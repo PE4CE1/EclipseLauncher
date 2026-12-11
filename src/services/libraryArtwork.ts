@@ -1,15 +1,16 @@
-import { getPlaceholderCover, getPlaceholderHero, ROBLOX_POSTER } from './assetHelper'
+import { getPlaceholderCover, getPlaceholderHero, ROBLOX_LOGO, ROBLOX_POSTER } from './assetHelper'
 import { extractAppIdFromPlaceholder, KNOWN_GAME_PREVIEWS } from './steamService'
 import type { InstalledGame, LibraryGame } from '../types/game'
 import { getPreferredArtworkUrl, rememberArtworkUrl, forgetArtworkUrl, flushArtworkHistory } from './libraryArtworkHistory'
-import { getSteamArtwork, isSteamArtworkUrl } from './steamArtwork'
+import { getSteamArtwork, isSteamAppIconUrl, isSteamArtworkUrl } from './steamArtwork'
 import { getRelatedArtwork } from './relatedArtwork'
 import { getNonSteamGame } from './nonSteamGames'
 import { getNonSteamArtwork } from './nonSteamArtwork'
+import { coverCacheUrl, isPublicSteamImage } from './coverCacheUrl'
 
-export type ArtworkGame = Pick<InstalledGame, 'id' | 'name' | 'platform' | 'steamId' | 'appId' | 'iconUrl' | 'lastPlayed'> & Pick<Partial<LibraryGame>, 'coverImage' | 'isFavorite'>
+export type ArtworkGame = Pick<InstalledGame, 'id' | 'name' | 'platform' | 'steamId' | 'appId' | 'iconUrl' | 'steamLibraryIcon' | 'lastPlayed'> & Pick<Partial<LibraryGame>, 'coverImage' | 'isFavorite'>
 export interface LibraryArtwork { url: string; isWide: boolean; fallback: boolean; crossOrigin?: 'anonymous' }
-export type ArtworkShape = 'poster' | 'landscape'
+export type ArtworkShape = 'poster' | 'landscape' | 'sidebar'
 const cache = new Map<string, { artwork: LibraryArtwork; expires: number }>()
 const pending = new Map<string, Promise<LibraryArtwork | null>>()
 const pendingSignals = new Map<string, AbortSignal | undefined>()
@@ -24,6 +25,7 @@ export function getLibrarySteamId(game: ArtworkGame): number | undefined {
 
 export function getLibraryArtworkKey(game: ArtworkGame, shape: ArtworkShape = 'poster'): string {
   const id = getLibrarySteamId(game)
+  if (shape === 'sidebar') return JSON.stringify(['sidebar-icon', id, game.name, id ? game.steamLibraryIcon?.hash : game.iconUrl])
   return `${shape === 'landscape' ? 'landscape:' : ''}${id ? `steam:${id}` : `${game.platform}:${game.id}:${game.name}`}:${'coverImage' in game ? game.coverImage || '' : ''}${id ? '' : `:${game.iconUrl || ''}`}`
 }
 
@@ -52,11 +54,20 @@ export function invalidateLibraryArtwork(game: ArtworkGame, failedUrl?: string, 
 
 export function getLibraryArtworkCandidates(game: ArtworkGame, shape: ArtworkShape = 'poster'): Array<{ url: string; isWide: boolean }> {
   const id = getLibrarySteamId(game)
-  if (id === 999001 || game.name.toLowerCase() === 'roblox' || game.id === 'roblox') return [{ url: ROBLOX_POSTER, isWide: true }]
+  if (id === 999001 || game.name.toLowerCase() === 'roblox' || game.id === 'roblox') return [{ url: shape === 'sidebar' ? ROBLOX_LOGO : ROBLOX_POSTER, isWide: shape !== 'sidebar' }]
   const custom = 'coverImage' in game ? game.coverImage : undefined
   const external = getNonSteamGame(game.name)
   const bundled = getNonSteamArtwork(game.name)
   const known = (id && KNOWN_GAME_PREVIEWS[id]) || KNOWN_GAME_PREVIEWS[game.name.toLowerCase().trim()]
+  if (shape === 'sidebar') {
+    if (id) {
+      const local = game.steamLibraryIcon?.dataUrl
+      return local?.startsWith('data:image/jpeg;base64,') ? [{ url: local, isWide: false }] : []
+    }
+    const supplied = game.iconUrl && !/capsule_|tiny_image|^data:image\/svg/i.test(game.iconUrl) ? game.iconUrl : undefined
+    const urls = [bundled?.icon, supplied, bundled?.poster, external?.poster, known]
+    return [...new Set(urls.filter((url): url is string => !!url))].map(url => ({ url, isWide: url !== bundled?.icon }))
+  }
   const candidates = [
     ...(custom && !(external && (/^data:image\/svg/i.test(custom) || /steamstatic\.com\//i.test(custom))) ? [{ url: custom, isWide: false }] : []),
     ...(bundled ? [{ url: shape === 'landscape' ? bundled.hero : bundled.poster, isWide: shape === 'landscape' }] : []),
@@ -103,7 +114,7 @@ function probeImage(url: string, signal: AbortSignal): Promise<boolean> {
   })
 }
 
-async function loadImage(url: string, signal?: AbortSignal): Promise<'anonymous' | 'native' | null> {
+async function loadImage(url: string, signal?: AbortSignal, documentCache = false, cacheOnDisk = false): Promise<'anonymous' | 'native' | null> {
   if (signal?.aborted) return null
   const controller = new AbortController()
   const abort = () => controller.abort()
@@ -113,11 +124,11 @@ async function loadImage(url: string, signal?: AbortSignal): Promise<'anonymous'
   signal?.addEventListener('abort', abort, { once: true })
   try {
     const api = typeof window !== 'undefined' ? window.electronAPI : undefined
-    if (api?.prefetchArtwork && /^https:\/\/(?:shared\.(?:fastly|akamai)|cdn\.cloudflare)\.steamstatic\.com\//i.test(url)) {
+    if (!documentCache && api?.prefetchArtwork && isPublicSteamImage(url)) {
       const id = `artwork-${++prefetchId}`
       const cancel = () => api.cancelRequest?.(id)
       controller.signal.addEventListener('abort', cancel, { once: true })
-      try { return await api.prefetchArtwork({ id, url }) && !controller.signal.aborted ? 'native' : null }
+      try { return await api.prefetchArtwork({ id, url, storeCover: cacheOnDisk && coverCacheUrl(url) !== url }) && !controller.signal.aborted ? 'native' : null }
       finally { controller.signal.removeEventListener('abort', cancel) }
     }
     // Ordinary <img> requests can display remote images without CORS permission.
@@ -130,7 +141,7 @@ async function loadImage(url: string, signal?: AbortSignal): Promise<'anonymous'
   }
 }
 
-export function resolveLibraryArtwork(game: ArtworkGame, signal?: AbortSignal, shape: ArtworkShape = 'poster'): Promise<LibraryArtwork | null> {
+export function resolveLibraryArtwork(game: ArtworkGame, signal?: AbortSignal, shape: ArtworkShape = 'poster', cacheOnDisk = false): Promise<LibraryArtwork | null> {
   if (signal?.aborted) return Promise.resolve(null)
   const cached = getCachedLibraryArtwork(game, shape)
   if (cached) return Promise.resolve(cached)
@@ -139,7 +150,7 @@ export function resolveLibraryArtwork(game: ArtworkGame, signal?: AbortSignal, s
   if (existing) {
     const owner = pendingSignals.get(key)
     // The visible library may join startup work just before its deadline cancels it.
-    if (owner && owner !== signal) return existing.then(result => result || signal?.aborted ? result : resolveLibraryArtwork(game, signal, shape))
+    if (owner && owner !== signal) return existing.then(result => result || signal?.aborted ? result : resolveLibraryArtwork(game, signal, shape, cacheOnDisk))
     return existing
   }
   const task = (async () => {
@@ -148,12 +159,12 @@ export function resolveLibraryArtwork(game: ArtworkGame, signal?: AbortSignal, s
     const preferred = getPreferredArtworkUrl(key)
     const steamId = getLibrarySteamId(game)
     const preferredSource = Number(preferred?.match(/\/steam\/apps\/(\d+)\//)?.[1])
-    if (preferred && preferredSource && preferredSource !== steamId && isSteamArtworkUrl(preferred, preferredSource)
+    if (shape !== 'sidebar' && preferred && preferredSource && preferredSource !== steamId && isSteamArtworkUrl(preferred, preferredSource)
       && !blocked?.has(preferred)) {
       const related = await getRelatedArtwork(game.name, steamId)
       if (related?.appId === preferredSource) candidates.unshift({ url: preferred, isWide: preferred === related.artwork?.header || preferred === related.artwork?.hero })
     }
-    if (preferred && steamId && isSteamArtworkUrl(preferred, steamId) && !candidates.some(candidate => candidate.url === preferred)
+    if (shape !== 'sidebar' && preferred && steamId && isSteamArtworkUrl(preferred, steamId) && !candidates.some(candidate => candidate.url === preferred)
       && /\/(?:library_capsule|library_600x900|hero_capsule)(?:_2x)?\./.test(new URL(preferred).pathname)) {
       candidates.unshift({ url: preferred, isWide: false })
     }
@@ -161,10 +172,15 @@ export function resolveLibraryArtwork(game: ArtworkGame, signal?: AbortSignal, s
     // A cached wide header must not hide a newly available official portrait.
     if (preferredIndex > 0) candidates.unshift(...candidates.splice(preferredIndex, 1))
     let checkedStore = false
-    const discoverPosters = async (at: number) => {
+    const discoverSteamArtwork = async (at: number) => {
       if (checkedStore || !steamId || steamId === 999001) return 0
       checkedStore = true
-      const assets = await getSteamArtwork(steamId)
+      const assets = await getSteamArtwork(steamId, shape === 'sidebar')
+      if (shape === 'sidebar') {
+        const url = assets?.icon
+        if (url && !blocked?.has(url) && !candidates.some(entry => entry.url === url)) candidates.push({ url, isWide: false })
+        return 0
+      }
       const extra = (shape === 'landscape' ? [assets?.header, assets?.hero, assets?.poster, assets?.vertical] : [assets?.poster, assets?.vertical])
         .filter((url): url is string => !!url && !blocked?.has(url) && !candidates.some(entry => entry.url === url))
         .map(url => ({ url, isWide: url === assets?.header || url === assets?.hero }))
@@ -184,12 +200,16 @@ export function resolveLibraryArtwork(game: ArtworkGame, signal?: AbortSignal, s
       candidates.splice(at, 0, ...available)
       return available.length
     }
+    if (shape === 'sidebar' && steamId) {
+      if (preferred && !blocked?.has(preferred) && isSteamAppIconUrl(preferred, steamId)) candidates.push({ url: preferred, isWide: false })
+      if (!candidates.length) await discoverSteamArtwork(0)
+    }
     for (let index = 0; index < candidates.length; index++) {
       const candidate = candidates[index]
       if (blocked?.has(candidate.url)) continue
-      if (shape === 'poster' && candidate.isWide && !checkedStore && await discoverPosters(index)) { index--; continue }
+      if (shape === 'poster' && candidate.isWide && !checkedStore && await discoverSteamArtwork(index)) { index--; continue }
       if (signal?.aborted) return null
-      const transport = await loadImage(candidate.url, signal)
+      const transport = await loadImage(candidate.url, signal, shape === 'sidebar', cacheOnDisk)
       if (transport) {
         const artwork: LibraryArtwork = { ...candidate, fallback: false, ...(transport === 'anonymous' ? { crossOrigin: 'anonymous' as const } : {}) }
         cache.set(key, { artwork, expires: Infinity })
@@ -198,9 +218,9 @@ export function resolveLibraryArtwork(game: ArtworkGame, signal?: AbortSignal, s
       }
       if (signal?.aborted) return null
       if (candidate.url === preferred) forgetArtworkUrl(key)
-      await discoverPosters(index + 1)
+      await discoverSteamArtwork(index + 1)
     }
-    const artwork = { url: shape === 'landscape' ? getPlaceholderHero(game.name) : getPlaceholderCover(game.name), isWide: shape === 'landscape', fallback: true }
+    const artwork = { url: shape === 'sidebar' ? '' : shape === 'landscape' ? getPlaceholderHero(game.name) : getPlaceholderCover(game.name), isWide: shape === 'landscape', fallback: true }
     // Failed network lookups are retryable, rather than permanently replacing art.
     cache.set(key, { artwork, expires: Date.now() + 30000 })
     return artwork
@@ -214,15 +234,22 @@ export function resolveLibraryArtwork(game: ArtworkGame, signal?: AbortSignal, s
   return task
 }
 
+export async function warmHomePoster(game: ArtworkGame, signal: AbortSignal) {
+  const artwork = getCachedLibraryArtwork(game) ?? await resolveLibraryArtwork(game, signal, 'poster', true)
+  if (artwork && !artwork.fallback && coverCacheUrl(artwork.url) !== artwork.url) {
+    await loadImage(artwork.url, signal, false, true)
+  }
+}
+
 export interface CoverProgress { completed: number; total: number; loaded: number; failed: number }
 
-export async function warmLibraryArtwork(games: ArtworkGame[], signal: AbortSignal, onProgress: (progress: CoverProgress) => void): Promise<CoverProgress> {
-  const unique = [...new Map(games.map(game => [getLibraryArtworkKey(game), game])).values()]
+export async function warmLibraryArtwork(games: ArtworkGame[], signal: AbortSignal, onProgress: (progress: CoverProgress) => void, shape: ArtworkShape = 'poster'): Promise<CoverProgress> {
+  const unique = [...new Map(games.map(game => [getLibraryArtworkKey(game, shape), game])).values()]
   const progress: CoverProgress = { completed: 0, total: unique.length, loaded: 0, failed: 0 }
   // Cache hits do not need a worker. Prioritize favorites and recently played
   // games so the cards users are most likely to open are prepared first.
   const remaining = unique.filter(game => {
-    const artwork = getCachedLibraryArtwork(game)
+    const artwork = getCachedLibraryArtwork(game, shape)
     if (!artwork) return true
     progress.completed++
     if (artwork.fallback) progress.failed++
@@ -233,10 +260,10 @@ export async function warmLibraryArtwork(games: ArtworkGame[], signal: AbortSign
   let next = 0
   let lastUpdate = Date.now()
   onProgress({ ...progress })
-  await Promise.all(Array.from({ length: Math.min(12, remaining.length) }, async () => {
+  await Promise.all(Array.from({ length: Math.min(shape === 'sidebar' ? 6 : 12, remaining.length) }, async () => {
     while (!signal.aborted && next < remaining.length) {
       const game = remaining[next++]
-      const artwork = await resolveLibraryArtwork(game, signal)
+      const artwork = await resolveLibraryArtwork(game, signal, shape)
       if (!artwork || signal.aborted) break
       progress.completed++
       if (artwork.fallback) progress.failed++

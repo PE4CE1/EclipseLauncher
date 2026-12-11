@@ -10,6 +10,7 @@ import { useTranslation } from '../../hooks/useTranslation'
 import { useClipStore } from '../../store/clipStore'
 import { ControllerPopover, ControllerState } from './ControllerPopover'
 import { QuickAccess } from './QuickAccess'
+import { FriendsToolbarButton } from './FriendsToolbarButton'
 import { useShallow } from 'zustand/react/shallow'
 import './topbar-actions.css'
 
@@ -465,6 +466,7 @@ export function TopBar() {
 
         {/* Notification Bell with Dropdown Menu */}
         <QuickAccess location="topbar"/>
+        <FriendsToolbarButton />
         <div className="relative" ref={notifDropdownRef}>
           <button
             onClick={() => {

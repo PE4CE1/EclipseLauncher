@@ -11,6 +11,31 @@ test('Friends keeps its existing 340×540 size and remains movable without resiz
   assert.equal(options.resizable,false);assert.equal(options.maximizable,false);assert.equal(options.fullscreenable,false);assert.equal(options.movable,true)
   assert.equal(options.webPreferences.contextIsolation,true);assert.equal(options.webPreferences.sandbox,true);assert.equal(options.webPreferences.nodeIntegration,false)
 })
+test('the standalone Friends window stays hidden until its own renderer has painted',()=>{
+  const {host,events}=fakeHost()
+  host.isMinimized=()=>false
+  host.isVisible=()=>events.includes('show')
+  const gate=policy().createFriendsWindowReveal(host)
+  gate.open();gate.open()
+  assert.equal(gate.ready({}),false)
+  assert.deepEqual(events,[])
+  assert.equal(gate.ready(host.webContents),true)
+  assert.deepEqual(events,['show','focus'])
+  assert.equal(gate.ready(host.webContents),false)
+  host.isMinimized=()=>true
+  gate.open()
+  assert.deepEqual(events,['show','focus','restore','focus'])
+})
+test('a failed standalone Friends load releases the hidden window without ever revealing it',()=>{
+  const {host,events}=fakeHost()
+  host.destroy=()=>events.push('destroy')
+  host.isDestroyed=()=>events.includes('destroy')
+  const gate=policy().createFriendsWindowReveal(host)
+  gate.abort()
+  assert.equal(gate.ready(host.webContents),false)
+  gate.open()
+  assert.deepEqual(events,['destroy'])
+})
 test('native Add Friend waits for the prepared main-renderer dialog before showing and focusing',()=>{
   const {host,events}=fakeHost(),gate=policy().createAddFriendReveal(()=>host)
   gate.open();assert.deepEqual(events,['throttle:false','show-add-friend-modal'])

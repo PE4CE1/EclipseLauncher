@@ -28,7 +28,8 @@ interface ClipStore {
 
   setClips: (clips: EclipseClip[]) => void
   addClip: (clip: EclipseClip, pendingId?: string) => void
-  removeClip: (clipId: string) => void
+  removeClips: (clipIds: ReadonlySet<string>) => void
+  setClipProtected: (clipId: string, enabled: boolean) => void
   updateClipMeta: (clipId: string, title: string, tags?: string[]) => void
   updateClipDraft: (clipId: string, draft: import('../services/clipEdits').ClipEditDraft | null, title: string) => void
   setActiveClip: (clip: EclipseClip | null) => void
@@ -89,6 +90,8 @@ const DEFAULT_SETTINGS: ClipSettings = {
   autoClipCooldownSeconds: 15,
 }
 
+let refreshRevision = 0
+
 export const useClipStore = create<ClipStore>((set, get) => ({
   clips: [],
   pendingClip: null,
@@ -130,10 +133,18 @@ export const useClipStore = create<ClipStore>((set, get) => ({
     const pendingClips = pendingId ? state.pendingClips.filter(item => item.id !== pendingId) : state.pendingClips
     return { clips: [clip, ...state.clips.filter(item => item.id !== clip.id)], pendingClips, pendingClip: pendingClips[0] || null }
   }),
-  removeClip: (clipId) => set((state) => ({
-    clips: state.clips.filter((c) => c.id !== clipId),
-    activeClip: state.activeClip?.id === clipId ? null : state.activeClip,
-  })),
+  removeClips: (clipIds) => {
+    set(state => ({
+      clips: state.clips.filter(clip => !clipIds.has(clip.id)),
+      ...(state.activeClip && clipIds.has(state.activeClip.id) ? { activeClip: null, isTrimmerOpen: false } : {}),
+    }))
+    if (get().isLoading) void get().refreshClips()
+  },
+  setClipProtected: (clipId, protectedFromDeletion) => {
+    const apply = (clip: EclipseClip) => clip.id === clipId ? { ...clip, protectedFromDeletion } : clip
+    set(state => ({ clips: state.clips.map(apply), activeClip: state.activeClip ? apply(state.activeClip) : null }))
+    if (get().isLoading) void get().refreshClips()
+  },
   updateClipMeta: (clipId, title, tags) => set((state) => ({
     clips: state.clips.map((c) => (c.id === clipId ? { ...c, title, tags: tags || c.tags } : c)),
     activeClip: state.activeClip?.id === clipId ? { ...state.activeClip, title, tags: tags || state.activeClip.tags } : state.activeClip,
@@ -168,16 +179,19 @@ export const useClipStore = create<ClipStore>((set, get) => ({
   },
   refreshClips: async () => {
     if (!window.electronAPI?.clips?.listClips) return
+    const revision = ++refreshRevision
     set({ isLoading: true })
     const existingIds = new Set(get().clips.map(clip => clip.id))
     try {
       const clips = await window.electronAPI.clips.listClips()
+      if (revision !== refreshRevision) return
       set(state => {
         const fetched = Array.isArray(clips) ? clips : [], fetchedIds = new Set(fetched.map(clip => clip.id))
         const savedDuringLoad = state.clips.filter(clip => !existingIds.has(clip.id) && !fetchedIds.has(clip.id))
         return { clips: [...savedDuringLoad, ...fetched], isLoading: false }
       })
     } catch (err) {
+      if (revision !== refreshRevision) return
       console.warn('[Clips] refreshClips error:', err)
       set({ isLoading: false })
     }

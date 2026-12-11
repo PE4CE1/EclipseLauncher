@@ -4,8 +4,12 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function own(uid) { return signedIn() && request.auth.uid == uid; }
     function sanitized() {
+      let version = request.resource.data.get('appVersion', '0.0.0');
       return request.resource.data.schemaVersion == 2
-        && request.resource.data.keys().hasOnly(['schemaVersion','uid','username','friendCode','avatarUrl','avatarFrame','steamAvatarFrameUrl','steamAvatarFrameStaticUrl','bannerUrl','bannerPosition','bio','profileAccentColor','socialDiscord','socialTwitch','socialYoutube','showHardwareSpecs','hardwareSpecs','status','currentGame','level','steamLevel','steamProfileUrl','steamGamesCount','steamBadgesCount','steamFavoriteBadge','steamRecentGames','steamBadges','steamGames','steamBackgroundUrl','steamBackgroundMovie','showSteamBackground','showPlaytime','showSteamStats','totalPlaytimeMins','totalPlaytimeHours','totalLibraryCount','totalInstalledCount','topPlayedGames','pinnedGames','lastSeen','friends','createdAt','updatedAt']);
+        && version is string && version.size() <= 80
+        && version.matches('^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$')
+        && request.resource.data.get('showFriendCode', true) is bool
+        && request.resource.data.keys().hasOnly(['schemaVersion','uid','username','friendCode','appVersion','avatarUrl','avatarFrame','steamAvatarFrameUrl','steamAvatarFrameStaticUrl','bannerUrl','bannerPosition','bio','profileAccentColor','socialDiscord','socialTwitch','socialYoutube','showHardwareSpecs','hardwareSpecs','status','currentGame','level','steamLevel','steamProfileUrl','steamGamesCount','steamBadgesCount','steamFavoriteBadge','steamRecentGames','steamBadges','steamGames','steamBackgroundUrl','steamBackgroundMovie','showSteamBackground','showFriendCode','showPlaytime','showSteamStats','totalPlaytimeMins','totalPlaytimeHours','totalLibraryCount','totalInstalledCount','topPlayedGames','pinnedGames','lastSeen','friends','createdAt','updatedAt']);
     }
     function acceptedInvitation(uid) {
       let invitation = /databases/$(database)/documents/friend_requests/$(uid + '__' + request.auth.uid);
@@ -36,8 +40,10 @@ service cloud.firestore {
     match /users/{uid} {
       allow get: if own(uid) || (signedIn() && (!exists(/databases/$(database)/documents/users/$(uid)) || resource.data.schemaVersion == 2));
       allow list: if signedIn() && resource.data.schemaVersion == 2;
-      allow create: if own(uid) && sanitized() && request.resource.data.uid == uid && request.resource.data.friends is list && request.resource.data.friends.size() == 0;
-      allow update: if (own(uid) && sanitized() && request.resource.data.uid == uid && ownFriendChange(uid)) || friendChangeOnly(uid);
+      allow create: if own(uid) && sanitized() && request.resource.data.uid == uid && request.resource.data.get('steamProfileUrl', '') == ''
+        && request.resource.data.friends is list && request.resource.data.friends.size() == 0;
+      allow update: if (own(uid) && sanitized() && request.resource.data.uid == uid && ownFriendChange(uid)
+        && (request.resource.data.get('steamProfileUrl', '') == '' || request.resource.data.get('steamProfileUrl', '') == resource.data.get('steamProfileUrl', ''))) || friendChangeOnly(uid);
       allow delete: if own(uid);
     }
     match /friend_requests/{id} {
@@ -55,7 +61,7 @@ service cloud.firestore {
           && data.fromFriendCode == sender.friendCode && data.toFriendCode == recipient.friendCode
           && data.fromAvatarUrl is string && data.fromAvatarUrl.size() <= 2048 && (data.fromAvatarUrl == '' || data.fromAvatarUrl == sender.avatarUrl)
           && data.toAvatarUrl is string && data.toAvatarUrl.size() <= 2048 && (data.toAvatarUrl == '' || data.toAvatarUrl == recipient.avatarUrl)
-          && !(data.toUid in sender.friends) && !(data.fromUid in recipient.friends);
+          && (!(data.toUid in sender.friends) || !(data.fromUid in recipient.friends));
       }
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/friend_requests/$(id)) || participant());
       allow list: if participant();
@@ -91,34 +97,99 @@ service cloud.firestore {
       return after.lastSentAt == request.time && after.chatId == chatId && after.messageId == messageId
         && (!exists(path) || request.time >= get(path).data.lastSentAt + duration.value(5,'s'));
     }
+    function validChatKey(key) {
+      return key is string && key.matches('^B[A-Za-z0-9_-]{86}$');
+    }
+    match /chat_keys/{uid} {
+      allow get: if own(uid) || (signedIn() && mutualChatFriends([request.auth.uid, uid]));
+      allow create: if own(uid) && request.resource.data.keys().hasOnly(['version','key'])
+        && request.resource.data.version == 1 && validChatKey(request.resource.data.key);
+      allow list, update, delete: if false;
+    }
+    function validChatPacket(packet) {
+      return packet is string && packet.size() <= 8200
+        && packet.matches('^B[A-Za-z0-9_-]{86}[.][A-Za-z0-9_-]{23,}$');
+    }
+    function validChatEnvelope(box) {
+      return box is map && box.keys().hasOnly(['version','senderKey','recipientKey','toRecipient','toSender'])
+        && box.version == 1 && validChatKey(box.senderKey) && validChatKey(box.recipientKey)
+        && box.senderKey != box.recipientKey && validChatPacket(box.toRecipient) && validChatPacket(box.toSender);
+    }
     match /chats/{chatId} {
-      function validChat() {
+      function validEncryptedSend(data, message) {
+        return data.keys().hasOnly(['members','updatedAt','lastSealed','lastSenderId','lastMessageId'])
+          && validChatEnvelope(data.lastSealed) && message.sealed == data.lastSealed
+          && data.lastSealed.senderKey == get(/databases/$(database)/documents/chat_keys/$(request.auth.uid)).data.key
+          && data.lastSealed.recipientKey == get(/databases/$(database)/documents/chat_keys/$(data.members[data.members[0] == request.auth.uid ? 1 : 0])).data.key;
+      }
+      function validLegacySend(data, message) {
+        return data.keys().hasOnly(['members','updatedAt','lastMessage','lastSenderId','lastMessageId'])
+          && data.lastMessage is string && data.lastMessage.size() > 0 && data.lastMessage.size() <= 2000
+          && message.text == data.lastMessage
+          && !existsAfter(/databases/$(database)/documents/chat_keys/$(data.members[0]))
+          && !existsAfter(/databases/$(database)/documents/chat_keys/$(data.members[1]));
+      }
+      function validChatSend() {
         let data = request.resource.data;
         let message = getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(data.lastMessageId)).data;
-        return signedIn() && data.keys().hasOnly(['members','updatedAt','lastMessage','lastSenderId','lastMessageId'])
+        return signedIn()
           && data.members is list && data.members.size() == 2 && data.members[0] != data.members[1]
           && request.auth.uid in data.members && chatId == data.members[0] + '__' + data.members[1]
-          && data.lastMessage is string && data.lastMessage.size() > 0 && data.lastMessage.size() <= 2000
           && data.updatedAt == request.time && data.lastSenderId == request.auth.uid
-          && message.senderId == request.auth.uid && message.text == data.lastMessage && message.createdAt == request.time
-          && mutualChatFriends(data.members) && chatCooldown(request.auth.uid,chatId,data.lastMessageId);
+          && message.senderId == request.auth.uid && message.createdAt == request.time
+          && mutualChatFriends(data.members) && chatCooldown(request.auth.uid,chatId,data.lastMessageId)
+          && (data.keys().hasAny(['lastSealed']) ? validEncryptedSend(data, message) : validLegacySend(data, message));
+      }
+      function validDeletedPreview() {
+        let message = getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/$(resource.data.lastMessageId)).data;
+        return signedIn() && request.auth.uid in resource.data.members && resource.data.lastSenderId == request.auth.uid
+          && !resource.data.get('lastMessageDeleted', false) && request.resource.data.lastMessageDeleted == true
+          && message.senderId == request.auth.uid && message.deletedAt == request.time
+          && ((!resource.data.keys().hasAny(['lastSealed']) && request.resource.data.lastMessage == 'Deleted'
+              && message.text == 'Deleted'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessage','lastMessageDeleted']))
+            || (resource.data.keys().hasAny(['lastSealed']) && !request.resource.data.keys().hasAny(['lastSealed'])
+              && !message.keys().hasAny(['sealed','text']) && message.encrypted == true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSealed','lastMessageDeleted'])));
       }
       allow get: if signedIn() && (!exists(/databases/$(database)/documents/chats/$(chatId)) || request.auth.uid in resource.data.members);
       allow list: if signedIn() && request.auth.uid in resource.data.members && request.query.limit <= 100;
-      allow create: if validChat();
-      allow update: if validChat() && request.resource.data.members == resource.data.members;
+      allow create: if validChatSend();
+      allow update: if (validChatSend() && request.resource.data.members == resource.data.members) || validDeletedPreview();
       allow delete: if false;
       match /messages/{messageId} {
         allow get: if chatMember(chatId);
         allow list: if chatMember(chatId) && request.query.limit <= 50;
-        allow create: if signedIn() && request.resource.data.keys().hasOnly(['senderId','text','createdAt'])
-          && request.resource.data.senderId == request.auth.uid
-          && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
-          && request.resource.data.createdAt == request.time
-          && request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(chatId)).data.members
-          && getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastMessageId == messageId
-          && chatCooldown(request.auth.uid,chatId,messageId);
-        allow update, delete: if false;
+        function validNewMessage() {
+          let after = getAfter(/databases/$(database)/documents/chats/$(chatId)).data;
+          let data = request.resource.data;
+          return signedIn() && data.senderId == request.auth.uid && data.createdAt == request.time
+            && request.auth.uid in after.members && after.lastMessageId == messageId && after.updatedAt == request.time
+            && chatCooldown(request.auth.uid,chatId,messageId)
+            && (after.keys().hasAny(['lastSealed'])
+              ? data.keys().hasOnly(['senderId','sealed','createdAt']) && data.sealed == after.lastSealed
+              : data.keys().hasOnly(['senderId','text','createdAt']) && data.text == after.lastMessage);
+        }
+        allow create: if validNewMessage();
+        function replacesOwnMessageWithTombstone() {
+          let chat = get(/databases/$(database)/documents/chats/$(chatId)).data;
+          let after = getAfter(/databases/$(database)/documents/chats/$(chatId)).data;
+          return signedIn() && request.auth.uid in chat.members && resource.data.senderId == request.auth.uid
+            && !resource.data.keys().hasAny(['deletedAt'])
+            && request.resource.data.deletedAt == request.time
+            && ((!resource.data.keys().hasAny(['sealed']) && request.resource.data.text == 'Deleted'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','deletedAt']))
+              || (resource.data.keys().hasAny(['sealed']) && !request.resource.data.keys().hasAny(['sealed','text'])
+                && request.resource.data.encrypted == true
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sealed','encrypted','deletedAt'])))
+            && (chat.lastMessageId != messageId || (after.lastMessageId == messageId
+              && after.lastMessageDeleted == true
+              && (resource.data.keys().hasAny(['sealed'])
+                ? !after.keys().hasAny(['lastSealed','lastMessage'])
+                : after.get('lastMessage', '') == 'Deleted')));
+        }
+        allow update: if replacesOwnMessageWithTombstone();
+        allow delete: if false;
       }
     }
     match /chat_cooldowns/{uid} {

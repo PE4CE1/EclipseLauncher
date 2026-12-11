@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react'
+import { useGameStore } from '../store/gameStore'
+import { normalizeMotionPreference } from '../types/appearance'
 
 let media: MediaQueryList | undefined
 function query(): MediaQueryList | undefined {
@@ -14,5 +16,7 @@ function subscribe(listener: () => void): () => void {
 // Framer Motion 11 snapshots this preference only on mount. Store transitions
 // must also react when the Windows accessibility setting changes while open.
 export function useReducedMotionPreference(): boolean {
-  return useSyncExternalStore(subscribe, () => query()?.matches ?? false, () => true)
+  const system = useSyncExternalStore(subscribe, () => query()?.matches ?? false, () => true)
+  const preference = useGameStore(state => normalizeMotionPreference(state.settings.motionPreference))
+  return system || preference !== 'system'
 }

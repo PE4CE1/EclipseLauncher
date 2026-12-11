@@ -6,12 +6,16 @@ import { startInputService, stopInputService } from './inputService'
 import { acquireGamepadService, releaseGamepadService } from './gamepadService'
 import { updateStreamGameTitle } from './streamManager'
 import { hasDesktopWidgets } from './overlayState'
-import { disableOverlayWindowTransitions } from './overlayWindowEffects'
+import { configureOverlayWindow } from './overlayWindowEffects'
+import { normalizeClipToastPosition, type ClipToastPosition } from '../src/services/clipToastPosition'
 
 let overlayWindow: BrowserWindow|null=null, rendererReady=false, isEditMode=false
 let windowEffectsReady=true
 let currentOverlayData:any=null, currentEditGameData:any=null, pendingClipToastData:any=null
 let lastStateSignature='', lastEditSignature='', appliedEdit=false, toastRevision=0, sentToastRevision=-1
+let stackedGamePid=0, lastRendererRecovery=0
+let overlayDataSignature=''
+let displayEventsRegistered=false
 let idleTimer:ReturnType<typeof setTimeout>|undefined, toastTimer:ReturnType<typeof setTimeout>|undefined
 let lastToastTimestamp=0
 let lastToastId=0
@@ -29,7 +33,15 @@ function applyMousePolicy(win:BrowserWindow, policy:'passive'|'media'|'edit') {
 
 export const getOverlayWindow=()=>overlayWindow
 export const isEditModeActive=()=>isEditMode
-export function initOverlayManager(_devUrl:string|undefined,mode:'launcher'|'clips'='launcher') { clipsOnly=mode==='clips' }
+export function initOverlayManager(_devUrl:string|undefined,mode:'launcher'|'clips'='launcher') {
+  clipsOnly=mode==='clips'
+  if(displayEventsRegistered)return
+  displayEventsRegistered=true
+  const refreshDisplay=()=>{if(overlayWindow&&!overlayWindow.isDestroyed())reconcile()}
+  screen.on('display-added',refreshDisplay)
+  screen.on('display-removed',refreshDisplay)
+  screen.on('display-metrics-changed',refreshDisplay)
+}
 export const isAnyPermanentDesktopOverlayActive=()=>isEditMode||hasDesktopWidgets(currentOverlayData)
 
 function stopServices(){stopMetricsService();stopInputService();releaseGamepadService('overlay')}
@@ -39,18 +51,19 @@ function destroyWindow(){
   lastStateSignature='';lastEditSignature='';appliedEdit=false;sentToastRevision=-1;mousePolicy=''
   if(win&&!win.isDestroyed())win.destroy()
 }
-function bounds(){const b=screen.getPrimaryDisplay().bounds;return{x:b.x,y:b.y,width:b.width,height:b.height-1}}
+function bounds(){return screen.getPrimaryDisplay().bounds}
 function createOverlayWindow(){
   // Windows adds its own show/hide animation to frameless WS_THICKFRAME windows.
   // The HUD is never resized by dragging, so remove that frame entirely.
-  const win=new BrowserWindow({...bounds(),transparent:true,frame:false,thickFrame:false,alwaysOnTop:true,skipTaskbar:true,focusable:false,hasShadow:false,resizable:false,enableLargerThanScreen:true,show:false,
+  const win=new BrowserWindow({...bounds(),transparent:true,frame:false,thickFrame:false,alwaysOnTop:true,skipTaskbar:true,focusable:false,hasShadow:false,resizable:false,fullscreenable:false,enableLargerThanScreen:true,show:false,
     webPreferences:{preload:path.join(__dirname,'preload.js'),additionalArguments:clipsOnly?['--eclipse-clips-mode']:[],nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}})
   overlayWindow=win;rendererReady=false;lastStateSignature='';lastEditSignature='';appliedEdit=false;sentToastRevision=-1;mousePolicy=''
+  stackedGamePid=0
   windowEffectsReady=true
-  const effects=disableOverlayWindowTransitions(win)
+  const effects=configureOverlayWindow(win)
   if(effects){
     windowEffectsReady=false
-    void effects.catch(error=>console.warn('[Overlay] Could not disable native window transitions:',error.message)).finally(()=>{
+    void effects.catch(error=>console.warn('[Overlay] Could not configure the native window:',error.message)).finally(()=>{
       if(overlayWindow===win&&!win.isDestroyed()){windowEffectsReady=true;reconcile()}
     })
   }
@@ -60,12 +73,20 @@ function createOverlayWindow(){
     overlayWindow=null;rendererReady=false;isEditMode=false;currentEditGameData=null
     clearTimeout(idleTimer);idleTimer=undefined;stopServices()
   })
+  win.webContents.on('render-process-gone',(_event,details)=>{
+    if(overlayWindow!==win||details.reason==='clean-exit')return
+    stopServices();destroyWindow()
+    // Recover the active overlay once without looping on a repeatedly failing renderer.
+    const previousRecovery=lastRendererRecovery
+    lastRendererRecovery=Date.now()
+    if(lastRendererRecovery-previousRecovery>=5000)reconcile()
+  })
   win.webContents.on('did-start-navigation',details=>{
     // Loading a controller skin also emits did-start-loading. Only replacing
     // the main document invalidates React's readiness acknowledgement.
     if(overlayWindow!==win||!details.isMainFrame||details.isSameDocument)return
     rendererReady=false;lastStateSignature='';lastEditSignature='';appliedEdit=false;sentToastRevision=-1
-    win.hide();stopServices()
+    win.webContents.setBackgroundThrottling?.(true);win.hide();stopServices()
   })
   // React acknowledges readiness through get-current-state after subscribing.
   // BrowserWindow ready-to-show alone does not guarantee IPC listeners exist.
@@ -91,7 +112,9 @@ function reconcile(){
     // do not need an additional input reader.
     releaseGamepadService('overlay')
     if(overlayWindow&&!overlayWindow.isDestroyed()){
-      sendLatestState(overlayWindow);overlayWindow.hide()
+      sendLatestState(overlayWindow)
+      overlayWindow.webContents.setBackgroundThrottling?.(true)
+      overlayWindow.hide()
       // Turn off immediately, but reuse the renderer during rapid switch changes.
       if(!idleTimer){idleTimer=setTimeout(()=>{idleTimer=undefined;destroyWindow()},500);idleTimer.unref()}
     }
@@ -115,13 +138,19 @@ function reconcile(){
     if(!appliedEdit||signature!==lastEditSignature){
       appliedEdit=true;lastEditSignature=signature;applyMousePolicy(win,'edit');win.setFocusable(true)
       win.webContents.send('overlay:edit-start',currentEditGameData)
-      win.show();win.focus()
+      win.webContents.setBackgroundThrottling?.(false);win.show();win.focus()
     }
   }else if(appliedEdit){
     appliedEdit=false;lastEditSignature='';win.setFocusable(false);win.webContents.send('overlay:edit-end')
   }
   if(!isEditMode)applyMousePolicy(win,s.overlayMedia?'media':'passive')
-  if(!win.isVisible()){win.showInactive();win.setAlwaysOnTop(true,'screen-saver',1);win.moveTop()}
+  const wasHidden=!win.isVisible(), gamePid=Number(data?.pid)||0
+  if(wasHidden){win.webContents.setBackgroundThrottling?.(false);win.showInactive()}
+  if(wasHidden||gamePid!==stackedGamePid){
+    stackedGamePid=gamePid
+    win.setAlwaysOnTop(true,'screen-saver',1)
+    win.moveTop()
+  }
   if(pendingClipToastData&&sentToastRevision!==toastRevision){
     sentToastRevision=toastRevision;win.webContents.send('overlay:clip-saved',pendingClipToastData)
     clearTimeout(toastTimer);toastTimer=setTimeout(dismissToast,10000);toastTimer.unref()
@@ -132,10 +161,18 @@ ipcMain.handle('overlay:get-current-state',event=>{
   if(overlayWindow&&!overlayWindow.isDestroyed()&&event.sender===overlayWindow.webContents){rendererReady=true;reconcile()}
   return{gameData:currentOverlayData,isEditMode,editGameData:currentEditGameData,pendingClipToast:pendingClipToastData,visible:!!overlayWindow&&!overlayWindow.isDestroyed()&&overlayWindow.isVisible(),rendererReady}
 })
-export function showOverlay(gameData:any){currentOverlayData=gameData;updateStreamGameTitle(gameData?.name==='Desktop'?null:gameData?.name||null);reconcile()}
+export function showOverlay(gameData:any){
+  const signature=gameData===currentOverlayData?overlayDataSignature:JSON.stringify(gameData)
+  if(signature===overlayDataSignature&&rendererReady&&windowEffectsReady&&overlayWindow?.isVisible()&&!isEditMode)return
+  overlayDataSignature=signature
+  currentOverlayData=gameData
+  updateStreamGameTitle(gameData?.name==='Desktop'?null:gameData?.name||null)
+  reconcile()
+}
 export function hideOverlay(force=false){
   if(isEditMode&&!force)return
   currentOverlayData=null
+  overlayDataSignature=''
   if(force){isEditMode=false;currentEditGameData=null;pendingClipToastData=null;clearTimeout(toastTimer);toastTimer=undefined;stopServices();destroyWindow();return}
   reconcile()
 }
@@ -149,7 +186,7 @@ export function exitEditMode(){
 }
 ipcMain.on('overlay:set-ignore-mouse',(_event,ignore:boolean)=>{if(overlayWindow&&!overlayWindow.isDestroyed()&&!isEditMode&&mousePolicy==='media'&&typeof ignore==='boolean')overlayWindow.setIgnoreMouseEvents(ignore,ignore?{forward:true}:undefined)})
 function dismissToast(){pendingClipToastData=null;clearTimeout(toastTimer);toastTimer=undefined;reconcile()}
-export function showClipSavedToast(clipData:{id?:number;requestId?:string;previewOnly?:boolean;status?:'saving'|'saved'|'error';title?:string;gameTitle?:string;duration?:number;thumbnailUrl?:string;timestamp?:number;language?:string;color?:string}){
+export function showClipSavedToast(clipData:{id?:number;requestId?:string;previewOnly?:boolean;status?:'saving'|'saved'|'error';title?:string;gameTitle?:string;duration?:number;thumbnailUrl?:string;timestamp?:number;language?:string;color?:string;position?:ClipToastPosition}){
   if(!clipData||typeof clipData!=='object')return
   if(clipData.requestId!==undefined&&(typeof clipData.requestId!=='string'||!/^[a-f\d-]{36}$/i.test(clipData.requestId)))return
   const updating=Boolean(clipData.requestId&&pendingClipToastData?.requestId===clipData.requestId)
@@ -159,13 +196,20 @@ export function showClipSavedToast(clipData:{id?:number;requestId?:string;previe
   if(clipData.requestId&&clipData.status!=='saving'&&!updating)return
   const now=Date.now();if(!updating&&!clipData.requestId&&now-lastToastTimestamp<1200)return
   lastToastTimestamp=now
+  let savedPosition: unknown
   try{
     const{app}=require('electron'),fs=require('node:fs'),file=path.join(app.getPath('userData'),'settings.json')
-    if(fs.existsSync(file)){const saved=JSON.parse(fs.readFileSync(file,'utf8'));clipData={...clipData,language:clipData.language||saved.language,color:clipData.color||saved.overlayClipToastColor}}
+    if(fs.existsSync(file)){
+      const saved=JSON.parse(fs.readFileSync(file,'utf8'))
+      savedPosition=saved.overlayClipToastPosition
+      clipData={...clipData,language:clipData.language||saved.language,color:clipData.color||saved.overlayClipToastColor}
+    }
   }catch{}
-  const id=updating?pendingClipToastData.id:clipData.id||Math.max(now,lastToastId+1)
+  const previous=updating?pendingClipToastData:undefined
+  const id=previous?.id??(clipData.id||Math.max(now,lastToastId+1))
+  const position=normalizeClipToastPosition(previous?.position??clipData.position??savedPosition)
   lastToastId=id
-  pendingClipToastData={...(updating?pendingClipToastData:{}),...clipData,id};toastRevision++;reconcile()
+  pendingClipToastData={...previous,...clipData,id,position};toastRevision++;reconcile()
 }
 ipcMain.handle('overlay:dismiss-clip-toast',()=>{dismissToast();return{success:true}})
 ipcMain.handle('overlay:show-clip-toast',(_event,data)=>{showClipSavedToast(data);return{success:true}})

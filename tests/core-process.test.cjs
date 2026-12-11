@@ -31,11 +31,16 @@ function monitorFixture(t, options = {}) {
     fs: options.fs || { existsSync: () => false, promises: { readdir: async () => [] } },
     child_process: { execSync: () => { throw new Error('No installed launchers in fixture') }, execFile: (binary, args, _options, callback) => {
       if (binary === 'reg.exe') { queueMicrotask(() => callback(options.steamPath ? null : new Error('No Steam in fixture'), options.steamPath ? `SteamPath    REG_SZ    ${options.steamPath}` : '')); return }
+      if (binary === 'tasklist.exe' && /^IMAGENAME eq javaw?\.exe$/.test(args[1])) {
+        queueMicrotask(() => callback(null, options.javaWindows?.[args[1]] ?? ''))
+        return
+      }
       pending.push({ args, callback })
     } },
     './discordRPC': options.discordRPC || noops, './overlayManager': noops, './rlService': options.rlService || noops,
     './metricsService': noops, './gameFpsService': noops, './robloxService': options.robloxService || noops,
     './autoClipService': noops, './robloxAntiAfkService': noops, './memoryOptimizerService': noops,
+    './overlayWindowEffects': { readForegroundProcessId: options.readForegroundProcessId || (() => undefined) },
     './main': noops,
     './nonSteamDiscovery': { epicManifestDirectory: async () => 'C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests', discoverRiotGames: async () => [], insideInstallation: (root, exe) => require('node:path').join(root, exe) },
     './playtimeService': { addPlaytimeRecord: (...record) => records.push(record) },
@@ -159,14 +164,112 @@ test('stopping while Roblox window verification is pending invalidates the async
   assert.equal(monitor.records.length, 0)
 })
 
+test('game activity changes only when the overall gaming session starts or ends', async t => {
+  const monitor = monitorFixture(t)
+  const changes = []
+  const unsubscribe = monitor.onGameRunningChange(running => changes.push(running))
+  monitor.registerGameExe('fixture-orbit-game.exe', 'Fixture Game')
+  await monitor.snapshot(csv(['fixture-orbit-game.exe', 101]))
+  await monitor.snapshot(csv(['rocketleague.exe', 102]))
+  await monitor.snapshot('')
+  await monitor.snapshot('')
+  assert.deepEqual(changes, [true])
+  await monitor.snapshot('')
+  assert.deepEqual(changes, [true, false])
+  await monitor.snapshot(csv(['fixture-orbit-game.exe', 103]))
+  unsubscribe()
+  monitor.resetCurrentDetectedGame()
+  assert.deepEqual(changes, [true, false, true])
+})
+
+test('a requested game stop waits for confirmation and invalidates a stale in-flight process scan', async t => {
+  const monitor = monitorFixture(t)
+  await monitor.snapshot(csv(['RocketLeague.exe', 250]))
+  const session = monitor.getCurrentDetectedGame()
+  assert.ok(monitor.gameExecutablesForStop('Rocket League®').includes('rocketleague.exe'))
+  assert.ok(!monitor.gameExecutablesForStop('Rocket League').includes('steam.exe'))
+  monitor.tick()
+  const stale = monitor.pending.shift()
+  const resume = monitor.pauseGameDetectionForStop()
+  monitor.tick()
+  assert.equal(monitor.pending.length, 0)
+  assert.equal(monitor.confirmDetectedGameStopped({ ...session }), false)
+  assert.equal(monitor.getCurrentDetectedGame(), session)
+  assert.equal(monitor.events.filter(([channel]) => channel === 'games:stopped').length, 0)
+  assert.equal(monitor.confirmDetectedGameStopped(session), true)
+  resume()
+  await stale.callback(null, csv(['RocketLeague.exe', 250]))
+  assert.equal(monitor.getCurrentDetectedGame(), null)
+  assert.equal(monitor.events.filter(([channel]) => channel === 'games:stopped').length, 1)
+})
+
+test('Windows stop tracks newly spawned game PIDs and requires successful process scans after they exit', async () => {
+  const { stopWindowsGame } = loadTs()('electron/gameStopService.ts')
+  const incidental = ['steam.exe', [7]]
+  const samples = [
+    [['rocketleague.exe', [101]], incidental],
+    [incidental],
+    [['rocketleague.exe', [102]], incidental],
+    [incidental],
+    [],
+    [incidental],
+    [incidental],
+    [incidental],
+    [incidental],
+  ]
+  let now = 0, scans = 0
+  const stopped = []
+  await stopWindowsGame(['rocketleague.exe'], false, {
+    read: async () => new Map(samples[scans++] || [incidental]),
+    stop: async (...args) => { stopped.push(args) },
+    now: () => now, wait: async delay => { now += delay },
+  })
+  assert.deepEqual(stopped, [['rocketleague.exe', 101, false], ['rocketleague.exe', 102, false]])
+  assert.equal(scans, 9)
+})
+
+test('a resistant process or launch with no observed executable cannot report a successful stop', async () => {
+  const { stopWindowsGame } = loadTs()('electron/gameStopService.ts')
+  for (const launching of [false, true]) {
+    let now = 0
+    const attempts = []
+    await assert.rejects(stopWindowsGame(['rocketleague.exe'], launching, {
+      read: async () => launching ? new Map([['steam.exe', [7]]]) : new Map([['rocketleague.exe', [101]]]),
+      stop: async (_exe, _pid, force) => { attempts.push(force) },
+      now: () => now, wait: async delay => { now += delay },
+    }), launching ? /has not started/ : /could not confirm/)
+    if (!launching) assert.deepEqual(attempts.slice(0, 2), [false, true])
+  }
+})
+
 test('generic Java processes cannot claim a Minecraft gaming session', async t => {
   const monitor = monitorFixture(t)
-  await monitor.snapshot(csv(['java.exe', 100], ['javaw.exe', 200]))
+  await monitor.snapshot(csv(['java.exe', 100], ['javaw.exe', 200], ['MinecraftLauncher.exe', 300], ['Minecraft.exe', 400]))
   assert.equal(monitor.getCurrentDetectedGame(), null)
   assert.equal(monitor.events.some(([channel]) => channel === 'games:started'), false)
 })
 
-test('saved custom games publish their actual PID and known Steam artwork without a hardcoded game profile', async t => {
+test('Minecraft Java and Bedrock send a verified game identity to Discord', async t => {
+  const activities = []
+  const monitor = monitorFixture(t, {
+    discordRPC: new Proxy({ setDiscordActivity: (...args) => activities.push(args) }, { get: (target, key) => target[key] ?? noops[key] }),
+    javaWindows: {
+      'IMAGENAME eq javaw.exe': [
+        '"javaw.exe","200","Console","1","1,000 K","Running","USER","0:00:00","Minecraft: Java Edition 1.21.4"',
+        '"javaw.exe","300","Console","1","1,000 K","Running","USER","0:00:00","Java Editor"',
+      ].join('\n'),
+    },
+  })
+  monitor.updateSettingsInMemory({ discordRpc: true, discordActivityStyle: 'playing' })
+  await monitor.snapshot(csv(['javaw.exe', 200], ['javaw.exe', 300]))
+  assert.equal(monitor.getCurrentDetectedGamePid(), 200)
+  assert.equal(activities.at(-1)[0], 'Minecraft')
+  await monitor.snapshot(csv(['Minecraft.Windows.exe', 400]))
+  assert.equal(monitor.getCurrentDetectedGamePid(), 400)
+  assert.equal(activities.at(-1)[0], 'Minecraft')
+})
+
+test('saved custom games retain their detected PID and send their Steam ID to Discord', async t => {
   const activities = []
   const discordRPC = new Proxy({}, { get: (_target, key) => (...args) => { if (key === 'setDiscordActivity') activities.push(args) } })
   const monitor = monitorFixture(t, { discordRPC })
@@ -179,10 +282,10 @@ test('saved custom games publish their actual PID and known Steam artwork withou
   await monitor.snapshot(csv(['independent.exe', 34567]))
   assert.equal(activities.at(-1)[0], 'Independent Game')
   assert.equal(activities.at(-1)[4], 123456)
-  assert.equal(activities.at(-1)[10], 34567)
+  assert.equal(monitor.getCurrentDetectedGamePid(), 34567)
   const started = activities.at(-1)[1]
   await monitor.snapshot(csv(['independent.exe', 45678]))
-  assert.equal(activities.at(-1)[10], 45678)
+  assert.equal(monitor.getCurrentDetectedGamePid(), 45678)
   assert.equal(activities.at(-1)[1], started)
 })
 
@@ -258,6 +361,29 @@ test('newly observed games can displace a session despite having smaller reused 
   assert.equal(monitor.getCurrentDetectedGame().name, 'Second Game')
   await monitor.snapshot(csv(['test-first.exe', 50000], ['test-second.exe', 100]))
   assert.equal(monitor.getCurrentDetectedGame().name, 'Second Game')
+})
+
+test('Discord follows a foreground game even when another recognized game stays open', async t => {
+  let focusedPid = 500
+  const activities = []
+  const discordRPC = { ...Object.fromEntries(['setDiscordEnabled', 'setDiscordVersionVisible', 'setDiscordIdleActivity', 'clearDiscordActivity', 'refreshDiscordActivity'].map(name => [name, () => {}])),
+    setDiscordActivity: (name, startTime) => activities.push({ name, startTime }) }
+  const monitor = monitorFixture(t, { discordRPC, readForegroundProcessId: async () => focusedPid })
+  monitor.updateSettingsInMemory({ discordRpc: true })
+  monitor.registerGameExe('DubTogether.exe', 'Dub Together')
+  const both = csv(['DubTogether.exe', 500], ['VALORANT-Win64-Shipping.exe', 200])
+  await monitor.snapshot(both)
+  assert.equal(activities.at(-1).name, 'Dub Together')
+  focusedPid = 200
+  monitor.clock.advance(3000)
+  await monitor.snapshot(both)
+  const valorant = activities.at(-1)
+  assert.equal(valorant.name, 'VALORANT')
+  focusedPid = 20 // Alt-tabbing to a non-game window must not restore Dub Together.
+  await monitor.snapshot(both)
+  assert.deepEqual(activities.at(-1), valorant)
+  await monitor.snapshot(csv(['DubTogether.exe', 500]))
+  assert.equal(activities.at(-1).name, 'Dub Together')
 })
 
 function robloxFixture(t) {

@@ -245,12 +245,12 @@ export function formatLastSeen(timestamp: any, language: string = 'de'): string 
     timeNum = new Date(timestamp).getTime()
   }
 
-  if (!timeNum || isNaN(timeNum) || timeNum <= 0) {
+  if (!Number.isFinite(timeNum) || timeNum <= 0) {
     return 'Offline'
   }
 
   const now = Date.now()
-  const diffSec = Math.max(0, Math.floor((now - timestamp) / 1000))
+  const diffSec = Math.max(0, Math.floor((now - timeNum) / 1000))
   const isDe = language === 'de'
 
   if (diffSec < 60) {

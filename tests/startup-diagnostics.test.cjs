@@ -36,6 +36,48 @@ test('cancelled Steam prefetch aborts its native download without hanging startu
   assert.equal(signal.aborted, true)
 })
 
+test('cover files survive a fresh cache instance and concurrent consumers share one download', async t => {
+  const fs = require('node:fs/promises')
+  const path = require('node:path')
+  const cacheDirectory = path.join(__dirname, '../.cache')
+  await fs.mkdir(cacheDirectory, { recursive: true })
+  const directory = await fs.mkdtemp(path.join(cacheDirectory, 'cover-test-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  const png = await fs.readFile(path.join(__dirname, '../src/assets/steam-logo.png'))
+  const { createCoverCache } = loadTs({ electron: { net: {} } })('electron/coverCacheProtocol.ts')
+  const request = url => new Request('eclipse-cover://image/?src=' + encodeURIComponent(url))
+  let downloads = 0
+  const cache = createCoverCache(directory, async () => {
+    downloads++
+    return new Response(png, { headers: { 'Content-Type': 'image/png' } })
+  })
+  const [, first, second] = await Promise.all([cache.prepare(poster), cache.handle(request(poster)), cache.handle(request(poster))])
+  for (const result of [first, second]) {
+    assert.equal(result.status, 200)
+    assert.equal(result.headers.get('Content-Type'), 'image/png')
+    assert.deepEqual(Buffer.from(await result.arrayBuffer()), png)
+  }
+  assert.equal(downloads, 1)
+  const offline = createCoverCache(directory, async () => { throw new Error('Offline') })
+  assert.equal((await offline.handle(request('https://example.test/cover.png'))).status, 404)
+  const fromDisk = await offline.handle(request(poster))
+  assert.deepEqual(Buffer.from(await fromDisk.arrayBuffer()), png)
+  const oversized = createCoverCache(directory, async () => {
+    let chunks = 0
+    const body = new ReadableStream({
+      pull(controller) {
+        if (chunks++ === 65) controller.close()
+        else controller.enqueue(new Uint8Array(64 * 1024))
+      },
+    })
+    return new Response(body, { headers: { 'Content-Type': 'image/jpeg' } })
+  })
+  assert.equal((await oversized.handle(request(poster.replace('/730/', '/731/')))).status, 404)
+  const files = await fs.readdir(directory)
+  assert.equal(files.length, 1)
+  assert.match(files[0], /^[a-f0-9]{64}\.cover$/)
+})
+
 test('renderer logging keeps warnings distinct and excludes unrelated DevTools contents', t => {
   const calls = []
   t.mock.method(console, 'warn', (...args) => calls.push(['warning', ...args]))

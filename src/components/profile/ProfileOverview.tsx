@@ -1,6 +1,6 @@
 import { Select } from '../shared/Select'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowUpRight, Award, Check, ChevronDown, Clock, Copy, Cpu, Edit3, ExternalLink, Gamepad2, Image, Library, Loader2, Lock, Pin, Search, Settings, Trophy, User, UserPlus, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Award, Check, ChevronDown, Clock, Copy, Cpu, Edit3, ExternalLink, Eye, EyeOff, Gamepad2, Image, Library, Loader2, Lock, Pin, Search, Settings, Trophy, User, UserPlus, X } from 'lucide-react'
 import type { SteamBadge, SteamFavoriteBadge, SteamRecentGame } from '../../types/game'
 import { formatProfileTime, profileGameKey, profileSocialUrl, safeProfileMedia, type ProfileGame } from '../../services/profileModel'
 import { useUIStore } from '../../store/uiStore'
@@ -15,6 +15,7 @@ import {useTranslation} from '../../hooks/useTranslation'
 export interface ProfileDisplayGame extends ProfileGame { steamPlaytime?: string }
 interface Props {
   language: string; own: boolean; name: string; avatar?: string; banner?: string; bannerPosition?: number; steamFrame?: string | null; steamFrameStatic?: string | null; frameClass: string; bio: string; code?: string
+  codeVisibility?: { hidden: boolean; toggle: () => void }
   online: boolean; playing: boolean; status: string; gameName?: string | null; startedAt?: number
   steamUrl?: string; steamLevel?: number; steamGamesCount?: number; favoriteBadge?: SteamFavoriteBadge | null
   discord: string; twitch: string; youtube: string
@@ -22,18 +23,18 @@ interface Props {
   games: ProfileDisplayGame[]; topGames: ProfileDisplayGame[]; pinned: ProfileDisplayGame[]; badges: SteamBadge[]; recent: SteamRecentGame[]
   ownSteamIds: number[]
   hardware?: { cpu?: string; gpu?: string; ram?: string; display?: string; os?: string }
-  edit: (tab: 'general' | 'banner') => void; savePins: (keys: string[]) => Promise<void>
+  edit: (tab: 'general' | 'banner' | 'steam') => void; savePins: (keys: string[]) => Promise<void>
   back: () => void; addFriend: () => void; alreadyFriend: boolean; sending: boolean; requestSent: boolean
 }
 
-export function CopyButton({ value, label }: { value: string; label: string }) {
+export function CopyButton({ value, label, obscured = false }: { value: string; label: string; obscured?: boolean }) {
   const {t}=useTranslation()
   const [state, setState] = useState<'idle' | 'copied' | 'error'>('idle'), timer = useRef<ReturnType<typeof setTimeout>>()
   useEffect(() => () => clearTimeout(timer.current), [])
   return <button type="button" className="profile-copy" data-copy-state={state} title={label} aria-label={label} onClick={async () => {
     try { await copyText(value); setState('copied') } catch { setState('error') }
     clearTimeout(timer.current); timer.current = setTimeout(() => setState('idle'), 2200)
-  }}><span>{value}</span>{state === 'copied' ? <Check size={12} /> : <Copy size={12} />}<span className={state==='idle'?'sr-only':'profile-copy-feedback'} role="status">{state === 'error' ? t('friendsCopyFailed') : state === 'copied' ? t('friendsCodeCopied') : ''}</span></button>
+  }}><span data-obscured={obscured || undefined} aria-hidden={obscured || undefined}>{obscured ? 'ECL-••••••' : value}</span>{state === 'copied' ? <Check size={12} /> : <Copy size={12} />}<span className={state==='idle'?'sr-only':'profile-copy-feedback'} role="status">{state === 'error' ? t('friendsCopyFailed') : state === 'copied' ? t('friendsCodeCopied') : ''}</span></button>
 }
 
 function GameLink({ game, className = '', children }: { game: ProfileGame; className?: string; children: ReactNode }) {
@@ -44,6 +45,8 @@ function GameLink({ game, className = '', children }: { game: ProfileGame; class
 
 export function ProfileOverview(p: Props) {
   const de = p.language === 'de', tr = (deText: string, en: string) => de ? deText : en
+  const codeHidden = p.codeVisibility?.hidden
+  const codeAction = codeHidden ? tr('Freundescode anzeigen', 'Show friend code') : tr('Freundescode ausblenden', 'Hide friend code')
   const [tab, setTab] = useState<'overview' | 'games' | 'badges'>('overview'), [query, setQuery] = useState(''), [sort, setSort] = useState(p.showPlaytime ? 'played' : 'name')
   const [limit, setLimit] = useState(36), [pinMode, setPinMode] = useState(false), [saving, setSaving] = useState(false), [error, setError] = useState('')
   const [sharedOnly, setSharedOnly] = useState(false)
@@ -62,7 +65,7 @@ export function ProfileOverview(p: Props) {
   }
   const showcase = p.pinned.length ? p.pinned : p.showPlaytime ? p.topGames.slice(0, 3) : []
   const recent = useMemo(() => [...p.games].filter(game => game.lastPlayed > 0).sort((a, b) => b.lastPlayed - a.lastPlayed).slice(0, 4), [p.games])
-  const steam = p.showSteam && p.steamUrl ? profileSocialUrl(p.steamUrl, 'steam') : undefined
+  const steam = (p.own || p.showSteam) && p.steamUrl ? profileSocialUrl(p.steamUrl, 'steam') : undefined
   const playingGame = p.playing ? p.games.find(game => game.name.replace(/[™®]/g, '').trim().toLocaleLowerCase() === p.gameName?.replace(/[™®]/g, '').trim().toLocaleLowerCase()) : undefined
   const settings = () => { useUIStore.getState().setActiveSettingsTab('profile'); useUIStore.getState().setActiveView('settings') }
   const lastPlayed = (value: number) => new Date(value).toLocaleDateString(de ? 'de-DE' : 'en-US', { day: 'numeric', month: 'short' })
@@ -77,7 +80,14 @@ export function ProfileOverview(p: Props) {
         <ProfileAvatar avatar={p.avatar} name={p.name} frameClass={p.frameClass} steamFrame={p.steamFrame} steamFrameStatic={p.steamFrameStatic} online={p.online} playing={p.playing}/>
         <div className="profile-name"><div className="profile-name-line"><h1>{p.name}</h1>{steam && <a className="profile-steam-link" href={steam} target="_blank" rel="noreferrer" aria-label={tr('Steam-Profil öffnen', 'Open Steam profile')}><ExternalLink size={14} />Steam</a>}</div>
           <p className="profile-presence" data-online={p.online || undefined} data-playing={p.playing || undefined}><span />{p.playing ? <><Gamepad2 size={13} />{tr('Spielt', 'Playing')} <strong>{p.gameName}</strong></> : p.status}</p>
-          {p.code && <CopyButton value={p.code} label={tr('Freundescode kopieren', 'Copy friend code')} />}
+          {p.own && !p.steamUrl && <button type="button" className="profile-text-button mr-2" onClick={() => p.edit('steam')}>{tr('Steam-Profillink', 'Steam profile link')}</button>}
+          {p.code && <div className="profile-friend-code">
+            <CopyButton value={p.code} label={tr('Freundescode kopieren', 'Copy friend code')} obscured={codeHidden}/>
+            {p.codeVisibility && <button type="button" className="profile-code-visibility" onClick={p.codeVisibility.toggle}
+              aria-label={tr('Freundescode ausblenden', 'Hide friend code')} aria-pressed={codeHidden} title={codeAction}>
+              {codeHidden ? <EyeOff size={13} aria-hidden="true"/> : <Eye size={13} aria-hidden="true"/>}
+            </button>}
+          </div>}
         </div>
         <div className="profile-actions">{p.own ? <><button type="button" className="profile-button profile-button-primary" onClick={() => p.edit('general')}><Edit3 size={14} />{tr('Profil bearbeiten', 'Edit profile')}</button><button type="button" className="profile-button profile-icon-button" aria-label={tr('Profileinstellungen', 'Profile settings')} onClick={settings}><Settings size={15} /></button></>
           : <>{!p.alreadyFriend && <button type="button" className="profile-button profile-button-primary" onClick={p.addFriend} disabled={p.sending || p.requestSent}>{p.sending ? <Loader2 size={14} className="animate-spin" /> : p.requestSent ? <Check size={14} /> : <UserPlus size={14} />}{p.requestSent ? tr('Anfrage gesendet', 'Request sent') : tr('Freund hinzufügen', 'Add friend')}</button>}<button type="button" className="profile-button" onClick={p.back}><ArrowLeft size={14} />{tr('Mein Profil', 'My profile')}</button></>}</div>

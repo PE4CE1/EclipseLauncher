@@ -54,4 +54,37 @@ test('local mute writes are account-scoped, serialized across windows and valida
   events.get('chat:context')({ sender: friends }, { uid: 'owner', peerId: 'first', visible: true })
   assert.equal(handlers.get('chat:active')({ sender: owner }, 'owner', 'first'), false)
   focused = true; assert.equal(handlers.get('chat:active')({ sender: owner }, 'owner', 'first'), true)
+  handlers.get('chat:open')({ sender: owner }, 'first')
+  const pending = handlers.get('chat:pending'), target = { sender: friends }
+  assert.equal(pending(target), 'first')
+  assert.equal(pending(target), 'first', 'A renderer remount must not drop a pending reply')
+  handlers.get('chat:open')({ sender: owner }, 'second')
+  pending(target, 'first')
+  assert.equal(pending(target), 'second', 'Acknowledging an older reply must preserve the newer chat target')
+  pending(target, 'second')
+  assert.equal(pending(target), null)
+})
+
+test('reply targets the dock only during Big Picture and acknowledges it from the active window', () => {
+  const { registerChatWindowIPC } = load()('electron/chatWindowIPC.ts')
+  const handlers = new Map(), actions = []
+  const contents = name => ({ isDestroyed: () => false, send: (channel, id) => actions.push([name, channel, id]) })
+  const owner = contents('main'), friends = contents('friends')
+  let fullscreen = true
+  const chat = registerChatWindowIPC({ on() {}, handle: (channel, listener) => handlers.set(channel, listener) }, {
+    owner: () => owner, friends: () => friends, dock: () => fullscreen ? owner : undefined, focusDock: () => actions.push('focus'),
+    open: () => actions.push('standalone'), uid: () => 'uid', loadMuted: () => ({}), saveMuted: async () => true,
+  })
+  chat.open('friend-one')
+  assert.deepEqual(actions, ['focus', ['main', 'chat:open', 'friend-one']])
+  const pending = handlers.get('chat:pending')
+  assert.equal(pending({ sender: friends }, 'friend-one'), null)
+  assert.equal(pending({ sender: owner }), 'friend-one')
+  pending({ sender: owner }, 'friend-one')
+  assert.equal(pending({ sender: owner }), null)
+  fullscreen = false
+  chat.open('friend-two')
+  assert.deepEqual(actions.slice(2), ['standalone', ['friends', 'chat:open', 'friend-two']])
+  assert.equal(pending({ sender: owner }), null)
+  assert.equal(pending({ sender: friends }), 'friend-two')
 })

@@ -18,13 +18,27 @@ app.whenReady().then(async()=>{
   ipcMain.handle('overlay:show-clip-toast',(_event,payload)=>{calls.push({name:'toast',payload});return true})
   ipcMain.handle('clips:pick-folder',()=>path.join(process.env.ECLIPSE_SMOKE_TEMP,'chosen-clips'))
   ipcMain.handle('clips:list',()=>clips)
+  ipcMain.handle('clips:list-screenshots',()=>[
+    { id:'wide', createdAt:now, imageUrl:clips[0].thumbnailUrl },
+    { id:'tall', createdAt:now - 1, imageUrl:'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1800"><rect width="720" height="1800" fill="teal"/></svg>') },
+  ])
+  ipcMain.handle('clips:set-protected',(_event,id,enabled)=>{
+    const clip=clips.find(item=>item.id===id)
+    if(!clip)return{success:false,error:'Fixture clip missing'}
+    clip.protectedFromDeletion=enabled;return{success:true}
+  })
   ipcMain.handle('clips:update-meta',async(_event,payload)=>{
     calls.push({name:'rename',payload});await wait(180)
     if(payload.title==='Save failure')return{success:false,error:'Could not save name'}
     const clip=clips.find(clip=>clip.id===payload.clipId);if(!clip)return{success:false,error:'Clip not found'}
     clip.title=payload.title;return{success:true,meta:clip}
   })
-  for(const name of ['copy-file','export','open-folder','delete'])ipcMain.handle('clips:'+name,(_event,payload)=>{calls.push({name,payload});return{success:true}})
+  let failDeleteOnce = process.env.ECLIPSE_CLIP_BULK_UI === '1'
+  for(const name of ['copy-file','export','open-folder','delete'])ipcMain.handle('clips:'+name,(_event,payload)=>{
+    calls.push({name,payload})
+    if(name==='delete'&&payload==='gallery-1'&&failDeleteOnce){failDeleteOnce=false;return{success:false,error:'Fixture file is in use'}}
+    return{success:true}
+  })
   ipcMain.handle('clips:analyze',()=>({success:false,error:'Fixture has no recording'}))
   ipcMain.handle('clips:share-config',()=>({configured:false}))
   ipcMain.handle('clips:share-links',()=>[])
@@ -48,8 +62,112 @@ app.whenReady().then(async()=>{
   const click=async selector=>{await pointer(selector);await pointer(selector,'mousePressed');await pointer(selector,'mouseReleased');await wait(80)}
   const change=async(selector,value)=>evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(input instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));return true})()`)
   const key=async value=>{for(const type of ['keyDown','keyUp'])await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:value,code:value});await wait(60)}
+  const openCleanup=async()=>{
+    if(!await evaluate('document.querySelector("[data-clip-select-mode]").getAttribute("aria-expanded")==="true"'))await click('[data-clip-select-mode]')
+    await until('!!document.querySelector("[data-clip-cleanup-menu][data-state=open]")')
+  }
   await until('!!window.__clipFixture&&document.querySelectorAll("[data-clip-card]").length===151')
+  if (process.env.ECLIPSE_SCREENSHOT_PREVIEW_UI === '1') {
+    await click('.clip-library-header button:first-child')
+    await until('document.querySelectorAll(".screenshot-card").length === 2')
+    const openPreview = async index => {
+      await click(`.screenshot-card:nth-child(${index})`)
+      await until('document.querySelector(".screenshot-dialog[open] img")?.naturalWidth > 0')
+      const checkCenter = () => evaluate(`(() => {
+        const panel = document.querySelector('.screenshot-dialog-content').getBoundingClientRect()
+        return Math.abs(panel.left + panel.right - innerWidth) < 2 &&
+          Math.abs(panel.top + panel.bottom - innerHeight) < 2 &&
+          panel.top >= 16 && panel.left >= 16 && panel.right <= innerWidth - 16 && panel.bottom <= innerHeight - 16
+      })()`)
+      assert.ok(await checkCenter(), 'The screenshot preview must fit and be centered in the viewport')
+      assert.equal(await evaluate('document.activeElement.matches(".screenshot-dialog-close")'), true)
+    }
+    const verifyClosed = index => until(`!document.querySelector(".screenshot-dialog[open]") &&
+      document.activeElement === document.querySelector(".screenshot-card:nth-child(${index})")`)
+    await openPreview(1)
+    await click('.screenshot-dialog img')
+    assert.equal(await evaluate('document.querySelector(".screenshot-dialog").open'), true)
+    await click('.screenshot-dialog-close')
+    await verifyClosed(1)
+    await openPreview(2)
+    await key('Escape')
+    await verifyClosed(2)
+    await openPreview(1)
+    for (const type of ['mousePressed','mouseReleased']) {
+      await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type,x:12,y:110,button:'left',clickCount:1})
+    }
+    await verifyClosed(1)
+    assert.deepEqual(errors, [])
+    console.log('PASS Screenshot preview centers wide and tall images, closes via X, Escape and backdrop, and restores focus')
+    window.destroy(); app.exit(0); return
+  }
+  if (process.env.ECLIPSE_CLIP_TOAST_SETTINGS === '1') {
+    await click('#clips-open-settings')
+    await until('!!document.querySelector("[data-clip-settings-scene=capture]")')
+    const clickVisible = async selector => {
+      await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',behavior:'instant'});true`)
+      await click(selector)
+    }
+    await require('./clip-settings-smoke.cjs').verifyToastPosition({ click: clickVisible, until, calls })
+    assert.deepEqual(errors, [])
+    console.log('PASS Clip toast position is saved and used by the on-screen preview')
+    window.destroy(); app.exit(0); return
+  }
   await until('document.querySelectorAll(".clip-library-thumbnail img").length>0')
+  if(process.env.ECLIPSE_CLIP_PROTECTION_UI==='1'){
+    clips[149].createdAt=Date.now()-95*86400000
+    await click('[data-clip-card=gallery-0] .clip-library-protect')
+    await until('document.querySelector("[data-clip-protect=gallery-0]")?.getAttribute("aria-pressed")==="true"')
+    await click('[data-clip-protected-filter]')
+    await until('document.querySelectorAll("[data-clip-card]").length===1')
+    const toolbarHeight=await evaluate('document.querySelector(".clip-library-toolbar").getBoundingClientRect().height')
+    await openCleanup()
+    assert.equal(await evaluate('document.querySelector(".clip-library-toolbar").getBoundingClientRect().height'),toolbarHeight)
+    assert.equal(await evaluate('document.querySelector("[data-clip-cleanup-menu]").parentElement===document.body'),true)
+    assert.equal(await evaluate('document.querySelector("[data-clip-start-selection]").disabled'),true)
+    assert.equal(await evaluate('document.querySelector("[data-clip-delete-selection]").disabled'),true)
+    await click('[data-clip-protected-filter]');await openCleanup();await click('[data-clip-select-largest]')
+    await until('document.querySelectorAll("[data-clip-card][data-selected]").length===10')
+    assert.equal(await evaluate('document.querySelector("[data-clip-card][data-selected]").dataset.clipCard'),'gallery-150')
+    assert.equal(await evaluate('!!document.querySelector("[data-clip-card=gallery-0][data-selected]")'),false)
+    assert.equal(await evaluate('document.querySelector("[data-clip-card=gallery-0] .clip-library-preview").disabled'),true)
+    await window.loadURL(window.webContents.getURL())
+    await until('document.querySelector("[data-clip-protect=gallery-0]")?.getAttribute("aria-pressed")==="true"')
+    await openCleanup();await click('[data-clip-cleanup-age="90"]')
+    await until('document.querySelectorAll("[data-clip-card]").length===1')
+    assert.equal(await evaluate('document.querySelector("[data-clip-card]").dataset.clipCard'),'gallery-149')
+    await key('Escape');await until('!document.querySelector("[data-clip-cleanup-menu][data-state=open]")')
+    assert.equal(await evaluate('document.activeElement.matches("[data-clip-select-mode]")'),true)
+    assert.equal(await evaluate('document.querySelectorAll("[data-clip-card]").length'),1)
+    await openCleanup();await click('[data-clip-cleanup-done]')
+    await until('document.querySelectorAll("[data-clip-card]").length===151')
+    assert.deepEqual(errors,[])
+    console.log('Verified protected filter, disabled deletion, persistence, largest 10 and age filters')
+    window.destroy();app.exit(0);return
+  }
+  if(process.env.ECLIPSE_CLIP_BULK_UI==='1'){
+    await evaluate('window.approveDelete=false;window.confirm=review=>{window.lastDeleteReview=review;return window.approveDelete};true')
+    await openCleanup();await click('[data-clip-start-selection]')
+    for(const id of ['gallery-0','gallery-1']) await click(`[data-clip-card=${id}] .clip-library-preview`)
+    assert.equal(await evaluate('document.querySelectorAll("[data-clip-card][data-selected]").length'),2)
+    assert.equal(await evaluate('!!document.querySelector("[data-clip-editor]")'),false)
+    await openCleanup();await click('[data-clip-delete-selection]')
+    assert.match(await evaluate('window.lastDeleteReview'), /2.+MB/)
+    assert.equal(calls.filter(call=>call.name==='delete').length,0)
+    await evaluate('window.approveDelete=true;true');await click('[data-clip-delete-selection]')
+    await until('!document.querySelector("[data-clip-card=gallery-0]") && !!document.querySelector("[data-clip-card=gallery-1][data-selected]")')
+    await click('[data-clip-delete-selection]')
+    await until('!document.querySelector("[data-clip-card=gallery-1]")')
+    await change('.clip-library-search input','tag-needle')
+    await until('document.querySelectorAll("[data-clip-card]").length===1')
+    await openCleanup();await click('[data-clip-select-all]')
+    await click('[data-clip-delete-selection]')
+    await until('!document.querySelector("[data-clip-card=gallery-3]")')
+    assert.deepEqual(calls.filter(call=>call.name==='delete').map(call=>call.payload),['gallery-0','gallery-1','gallery-1','gallery-3'])
+    assert.deepEqual(errors,[])
+    console.log('Verified selection, estimated size, cancellation, partial failure and filtered bulk delete')
+    window.destroy();app.exit(0);return
+  }
   if(process.env.ECLIPSE_DROPDOWN_EDITOR_UI==='1'){
     await evaluate('window.__clipFixture.open("gallery-0");true')
     await until('!!document.querySelector("[data-clip-editor] .clip-transport [role=combobox]")')

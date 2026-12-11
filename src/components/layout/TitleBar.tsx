@@ -1,8 +1,9 @@
 import { useTranslation } from '../../hooks/useTranslation'
-import { Minus, Square, X } from 'lucide-react'
+import { Fullscreen, Minus, Square, X } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { useUIStore } from '../../store/uiStore'
 import { QuickAccess } from './QuickAccess'
+import { AppUpdateIndicator } from '../updates/AppUpdateIndicator'
 // @ts-ignore
 import eclipseLogo from '../../assets/logo.png'
 
@@ -32,7 +33,7 @@ export function TitleBar({ minimal = false }: { minimal?: boolean }) {
     <div className="h-8 bg-transparent flex items-center justify-between drag-region flex-shrink-0 z-50">
       {/* App branding */}
       <div className="flex items-center gap-2 no-drag relative px-4">
-        <motion.button
+        <AppUpdateIndicator><motion.button
           type="button"
           disabled={minimal}
           data-eclipse-trigger
@@ -49,7 +50,7 @@ export function TitleBar({ minimal = false }: { minimal?: boolean }) {
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
         >
           <img src={eclipseLogo} alt="Eclipse Logo" className="w-full h-full object-cover z-10" />
-        </motion.button>
+        </motion.button></AppUpdateIndicator>
         <span className="text-xs font-bold tracking-widest text-white/50 uppercase">
           ECLIPSE
         </span>
@@ -58,6 +59,11 @@ export function TitleBar({ minimal = false }: { minimal?: boolean }) {
 
       {/* Window controls */}
       <div className="flex items-center no-drag">
+        <button id="titlebar-big-picture" type="button"
+          className="w-10 h-8 flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 focus-visible:text-white focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-white/60 motion-safe:transition-colors"
+          aria-label={language === 'de' ? 'Big Picture öffnen' : 'Open Big Picture'} title="Big Picture" onClick={() => useUIStore.getState().setBigPictureOpen(true)}>
+          <Fullscreen size={16} aria-hidden="true"/>
+        </button>
         <button
           id="titlebar-minimize"
           onClick={minimize}

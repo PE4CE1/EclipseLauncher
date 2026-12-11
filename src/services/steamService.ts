@@ -1342,10 +1342,6 @@ export async function getSteamAppDetails(
               publishers: [],
               categories: [],
               genres: [],
-              screenshots: [
-                { id: 1, path_thumbnail: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/library_hero.jpg`, path_full: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/library_hero.jpg` },
-                { id: 2, path_thumbnail: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`, path_full: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg` },
-              ],
               release_date: { coming_soon: false, date: '' }
             }
             appDetailsCache.set(cacheKey, fallbackDetail)
@@ -1843,6 +1839,9 @@ const HARDCODED_STEAM_IDS: Record<string, number> = {
   'gta 5': 271590,
   'grand theft auto v': 271590,
   'gta v': 271590,
+  'grand theft auto v legacy': 271590,
+  'grand theft auto v enhanced': 3240220,
+  'gta v enhanced': 3240220,
   'roblox': ROBLOX_APP_ID,
   'roblox player': ROBLOX_APP_ID,
   'robloxplayerbeta': ROBLOX_APP_ID,
@@ -1879,7 +1878,7 @@ export function getHardcodedSteamId(name: string): number | null {
  * Find a Steam AppID for a game by name (for Epic/custom games without a SteamID).
  * Returns the best matching AppID, or null if nothing found.
  */
-export async function findSteamIdByName(name: string): Promise<number | null> {
+export async function findSteamIdByName(name: string, exactOnly = false): Promise<number | null> {
   if (getNonSteamGame(name)) return null
   try {
     const hardcoded = getHardcodedSteamId(name)
@@ -1887,16 +1886,18 @@ export async function findSteamIdByName(name: string): Promise<number | null> {
     const normalized = name.toLowerCase().trim()
     if (HARDCODED_STEAM_IDS[normalized] === 0) return null
 
-    // Strip trademarks and special chars for better search results
-    const query = name.replace(/[^a-zA-Z0-9\s:-]/g, '').trim()
+    // Remove trademark markers while preserving international titles.
+    const query = name.replace(/[™®©]/g, '').trim()
     if (!query) return null
 
     const results = await searchSteamGames(query)
     if (results.length === 0) return null
 
     // Find best match: exact or starts-with
-    const exact = results.find(r => r.name.toLowerCase() === normalized)
+    const titleKey = (value: string) => value.replace(/[™®©]/g, '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+    const exact = results.find(r => titleKey(r.name) === titleKey(name))
     if (exact) return exact.id
+    if (exactOnly) return null
 
     const queryLower = query.toLowerCase()
     const startsWith = results.find(r =>

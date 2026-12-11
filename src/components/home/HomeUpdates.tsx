@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import { ArrowUpRight, ChevronDown, Newspaper, RefreshCw } from 'lucide-react'
 import { fetchSteamNews, fetchSteamNewsEvents } from '../../services/steamNews'
@@ -22,16 +22,17 @@ function UpdateArtwork({ image, fallback, label }: { image?: string; fallback?: 
   </span>
 }
 
-export function HomeUpdates({ games }: { games: SteamGame[] }) {
+export function HomeUpdates({ games, active }: { games: SteamGame[]; active: boolean }) {
   const { language, locale, t } = useTranslation()
   const { ref, visible } = useHomeVisible()
   const [selected, setSelected] = useState<{ game: SteamGame; id: string } | null>(null)
   const [limit,setLimit] = useState(6)
   const close = useCallback(() => setSelected(null),[])
+  useEffect(() => { if (!active) close() }, [active, close])
   const sources = useMemo(() => [...new Map(games.filter(game => isHomeGameCandidate(game.steamId,game.name)).map(game => [game.steamId, game])).values()].slice(0,limit), [games,limit])
-  const news = useQueries({ queries: sources.map(game => ({ queryKey: ['steam','news',game.steamId,language], enabled: visible,
+  const news = useQueries({ queries: sources.map(game => ({ queryKey: ['steam','news',game.steamId,language], enabled: active && visible,
     queryFn: ({ signal }: { signal: AbortSignal }) => queue.run(() => { signal.throwIfAborted(); return fetchSteamNews(game.steamId, language, signal) }), staleTime: 5*60_000, gcTime:30*60_000, retry:false, refetchOnWindowFocus:false })) })
-  const events = useQueries({ queries: sources.map(game => ({ queryKey: ['steam','news-events',game.steamId,language], enabled: visible,
+  const events = useQueries({ queries: sources.map(game => ({ queryKey: ['steam','news-events',game.steamId,language], enabled: active && visible,
     queryFn: ({ signal }: { signal: AbortSignal }) => queue.run(() => { signal.throwIfAborted(); return fetchSteamNewsEvents(game.steamId, language, signal) }), staleTime:5*60_000, gcTime:30*60_000, retry:false, refetchOnWindowFocus:false })) })
   const cards = sources.flatMap((game,index) => {
     if (news[index].isPending || events[index].isPending) return []
@@ -53,6 +54,6 @@ export function HomeUpdates({ games }: { games: SteamGame[] }) {
     </div>
     {!pending && !cards.length && <div className="home-feed-empty"><span>{t('homeNewsEmpty')}</span><button type="button" onClick={() => { for (const query of [...news,...events]) void query.refetch() }}><RefreshCw size={12} />{t('homeRetry')}</button></div>}
     {!pending && limit<12 && games.filter(game => isHomeGameCandidate(game.steamId,game.name)).length>limit && <button type="button" className="home-updates-more" onClick={() => setLimit(value => Math.min(12,value+3))}>{t('homeMoreUpdates')}<ChevronDown size={12} /></button>}
-    {selected && <Suspense fallback={<div className="home-news-opening" role="status">{t('homeNewsOpening')}</div>}><GameUpdates key={selected.game.steamId+':'+selected.id} appId={selected.game.steamId} name={selected.game.name} artwork={selected.game.headerImage} initialId={selected.id} onClose={close} /></Suspense>}
+    {active && selected && <Suspense fallback={<div className="home-news-opening" role="status">{t('homeNewsOpening')}</div>}><GameUpdates key={selected.game.steamId+':'+selected.id} appId={selected.game.steamId} name={selected.game.name} artwork={selected.game.headerImage} initialId={selected.id} onClose={close} /></Suspense>}
   </section>
 }

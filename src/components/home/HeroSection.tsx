@@ -13,6 +13,7 @@ import { localizeGameGenres } from '../../i18n/gameContent'
 interface HeroSectionProps {
   games: SteamGame[]
   compact?: boolean
+  active: boolean
 }
 
 type Slide = { game: SteamGame; artwork: HeroArtwork }
@@ -27,7 +28,7 @@ function HeroVisual({ slide }: { slide: Slide }) {
   </div>
 }
 
-export function HeroSection({ games, compact = false }: HeroSectionProps) {
+export function HeroSection({ games, active, compact = false }: HeroSectionProps) {
   const showcase = useRef<HTMLDivElement>(null)
   const [isVisible, setIsVisible] = useState(true)
   const [selectedId, setSelectedId] = useState(() => appIdOf(games[0]))
@@ -46,7 +47,8 @@ export function HeroSection({ games, compact = false }: HeroSectionProps) {
   const showNotification = useUIStore(s => s.showNotification)
   const addToLibrary = useGameStore(s => s.addToLibrary)
   const library = useGameStore(s => s.library)
-  const modalOpen = useUIStore(s => s.isGameModalOpen)
+  const covered = useUIStore(s => s.isGameModalOpen)
+  const paused = covered || !active
   const reducedMotion = useReducedMotionPreference()
   const { t, language, locale } = useTranslation()
   const desired = games.find(game => appIdOf(game) === selectedId) || games[0]
@@ -60,7 +62,7 @@ export function HeroSection({ games, compact = false }: HeroSectionProps) {
   }, [])
 
   useEffect(() => {
-    if (!desired || modalOpen || (frame.current && !isWindowFocused)) return
+    if (!desired || paused || (frame.current && !isWindowFocused)) return
     if (frame.current && appIdOf(frame.current.game)===desiredId) return
     const controller = new AbortController()
     void prepareHeroArtwork(desiredId, desired.name, desired.screenshots?.[0] || desired.headerImage, controller.signal,desired.heroImage).then(artwork => {
@@ -77,7 +79,7 @@ export function HeroSection({ games, compact = false }: HeroSectionProps) {
       })
     })
     return () => controller.abort()
-  }, [desired, desiredId, frame.current, isWindowFocused, modalOpen, reducedMotion])
+  }, [desired, desiredId, frame.current, isWindowFocused, paused, reducedMotion])
 
   useEffect(() => {
     if (!frame.previous) return
@@ -91,6 +93,12 @@ export function HeroSection({ games, compact = false }: HeroSectionProps) {
     const timer = setTimeout(() => setFrame(previous => appIdOf(previous.current?.game) === id ? { ...previous, previous: null } : previous), 650)
     return () => clearTimeout(timer)
   }, [frame.previous, frame.current, reducedMotion])
+
+  useEffect(() => {
+    if (active) return
+    setIsHovered(false)
+    setKeyboardFocus(false)
+  }, [active])
 
   // Track window visibility & focus to halt all background work when on 2nd monitor or tabbed out
   useEffect(() => {
@@ -114,35 +122,26 @@ export function HeroSection({ games, compact = false }: HeroSectionProps) {
   // Rotate only after the previous transition completed and while the showcase
   // is visible and not being used. Rapid manual requests keep only the latest target.
   useEffect(() => {
-    if (games.length <= 1 || !isVisible || !isWindowFocused || isHovered || keyboardFocus || modalOpen || reducedMotion || frame.previous || !frame.current || appIdOf(frame.current.game) !== desiredId) return
+    if (games.length <= 1 || !isVisible || !isWindowFocused || isHovered || keyboardFocus || paused || reducedMotion || frame.previous || !frame.current || appIdOf(frame.current.game) !== desiredId) return
     const timer = setTimeout(() => {
       const index = games.findIndex(game => appIdOf(game) === desiredId)
       setSelectedId(appIdOf(games[(index + 1) % games.length]))
     }, 6500)
     return () => clearTimeout(timer)
-  }, [games, desiredId, isVisible, isWindowFocused, isHovered, keyboardFocus, modalOpen, reducedMotion, frame])
+  }, [games, desiredId, isVisible, isWindowFocused, isHovered, keyboardFocus, paused, reducedMotion, frame])
 
-  // Warm adjacent slides first, then the compact set with only two decodes in
-  // flight. Dot navigation can reuse the same images without an extra request.
+  // Prepare only the adjacent slides instead of decoding every hero in the row.
   useEffect(() => {
-    if (!isVisible || !isWindowFocused || modalOpen || games.length < 2 || !frame.current || frame.previous) return
+    if (!isVisible || !isWindowFocused || paused || games.length < 2 || !frame.current || frame.previous) return
     const index = games.findIndex(game => appIdOf(game) === appIdOf(frame.current!.game))
+    if (index < 0) return
     const controller = new AbortController()
-    const steps = compact ? [1,-1,...Array.from({length:Math.min(8,games.length)-1},(_,i) => i+1)] : [1,-1]
-    const queue = [...new Map(steps.map(step => {
-      const game = games[(index+step+games.length)%games.length]
-      return [appIdOf(game),game] as const
-    })).values()]
-    let next = 0
-    const warm = async () => {
-      while (next < queue.length && !controller.signal.aborted) {
-        const game = queue[next++]
-        await prepareHeroArtwork(appIdOf(game),game.name,game.screenshots?.[0]||game.headerImage,controller.signal,game.heroImage)
-      }
+    const adjacent = new Set([games[(index + 1) % games.length], games[(index + games.length - 1) % games.length]])
+    for (const game of adjacent) {
+      void prepareHeroArtwork(appIdOf(game), game.name, game.screenshots?.[0] || game.headerImage, controller.signal, game.heroImage)
     }
-    void Promise.all(Array.from({length:Math.min(2,queue.length)},warm))
     return () => controller.abort()
-  }, [games, frame, isVisible, isWindowFocused, modalOpen, compact])
+  }, [games, frame, isVisible, isWindowFocused, paused])
 
   const current = frame.current?.game || desired
   const currentAppId = appIdOf(current)
@@ -187,7 +186,7 @@ export function HeroSection({ games, compact = false }: HeroSectionProps) {
       className="store-hero relative w-full h-[520px] md:h-[560px] overflow-hidden flex-shrink-0 bg-[#040405] select-none"
       data-hero-id={currentAppId}
       data-compact={compact || undefined}
-      data-hero-paused={!isVisible || !isWindowFocused || isHovered || keyboardFocus || modalOpen || reducedMotion || undefined}
+      data-hero-paused={!isVisible || !isWindowFocused || isHovered || keyboardFocus || paused || reducedMotion || undefined}
       data-hero-pending={desiredId !== currentAppId || undefined}
       onFocusCapture={event => setKeyboardFocus((event.target as HTMLElement).matches(':focus-visible'))}
       onMouseLeave={() => setIsHovered(false)}

@@ -1,3 +1,4 @@
+import { cachedSteamProfile } from './localSteamProfile'
 import { exec, execFile } from 'child_process'
 import { BrowserWindow, app } from 'electron'
 import { setDiscordActivity, setDiscordIdleActivity, setDiscordDownloadActivity, clearDiscordActivity, refreshDiscordActivity, setDiscordEnabled, setDiscordVersionVisible } from './discordRPC'
@@ -21,7 +22,11 @@ let clipsOnly = false
 export function setProcessMonitorMode(mode: AppMode) { clipsOnly = mode === 'clips'; invalidateSettingsCache() }
 import { NON_STEAM_GAMES, getNonSteamGame } from '../src/services/nonSteamGames'
 import { executableName, identifyGameProcess, parseProcessSnapshot, selectGameProcess } from './gameDetection'
+import { readMinecraftJavaWindows } from './minecraft'
 import { discoverRiotGames, epicManifestDirectory, insideInstallation } from './nonSteamDiscovery'
+import { identifyCrosshairGame } from '../src/services/gameCrosshairs'
+import { normalizeGameName } from '../src/services/gameDeduplication'
+import { readForegroundProcessId } from './overlayWindowEffects'
 
 interface ActiveDetectedGame {
   name: string
@@ -222,7 +227,6 @@ function getAppSettings() {
         rlPlaylist: s.rlPlaylist ?? '2v2',
         rlPlayerId: typeof s.rlPlayerId === 'string' ? s.rlPlayerId : '',
         trnApiKey: s.trnApiKey ?? '',
-        steamProfileUrl: s.steamProfileUrl ?? '',
         rlScoreboardKeyKb: s.rlScoreboardKeyKb ?? 'Tab',
         rlScoreboardKeyCtrl: s.rlScoreboardKeyCtrl ?? 'Select',
         rlSteamAvatarScale: s.rlSteamAvatarScale ?? 85,
@@ -232,6 +236,7 @@ function getAppSettings() {
         overlayMetrics: s.overlayMetrics ?? defaultMetrics,
         crosshairConfig: s.crosshairConfig ?? null,
         overlayPositions: s.overlayPositions ?? defaultPositions,
+        gameProfiles: s.gameProfiles,
       }
       lastSettingsRead = now
       if (clipsOnly) cachedSettings = clipsModeSettings(cachedSettings)
@@ -246,7 +251,7 @@ function getAppSettings() {
     overlayPerformance: false, overlayCrosshair: false, overlayGeneralAlwaysOn: false,
     overlayCps: false, overlayController: false, overlayControllerStreamOnly: false, overlayMedia: false, overlayMediaSource: 'all' as const, overlayMediaAutoHide: false, overlayMediaVisualizer: true, overlayRobloxTimer: false, overlayRobloxCps: false, overlayRobloxAntiAfk: false,
     overlayRLHud: false, overlayRLSteam: false, overlayRLController: false, rlPlaylist: '2v2' as const, rlPlayerId: '', trnApiKey: '',
-    steamProfileUrl: '', rlScoreboardKeyKb: 'Tab', rlScoreboardKeyCtrl: 'Select', rlSteamAvatarScale: 85,
+    rlScoreboardKeyKb: 'Tab', rlScoreboardKeyCtrl: 'Select', rlSteamAvatarScale: 85,
     rlControllerSkin: 'ps5_white' as const, rlControllerUrl: 'https://gamepadviewer.com/?p=1&s=ps5_white', rlControllerScale: 80,
     overlayMetrics: defaultMetrics,
     crosshairConfig: null,
@@ -305,8 +310,6 @@ const KNOWN_GAME_EXES: Record<string, string> = {
   'valorant-win64-shipping.exe': 'VALORANT',
   'leagueclient.exe': 'League of Legends',
   'league of legends.exe': 'League of Legends',
-  'minecraftlauncher.exe': 'Minecraft',
-  'minecraft.exe': 'Minecraft',
   'rocketleague.exe': 'Rocket League',
   'cs2.exe': 'Counter-Strike 2',
   'csgo.exe': 'Counter-Strike: Global Offensive',
@@ -372,7 +375,7 @@ const KNOWN_GAME_EXES: Record<string, string> = {
 // Dynamic map for custom user-added or scanned games
 const customGameExes: Record<string, string> = {}
 const gameSteamIds = new Map<string, number>()
-const gameNameKey = (name: string) => name.normalize('NFKC').replace(/[™®©]/g, '').toLowerCase().trim()
+
 
 export const GENERIC_PROCESS_BLACKLIST = new Set([
   'crashpad_handler.exe', 'crashreporter.exe', 'crashreport.exe', 'crashreportclient.exe',
@@ -419,7 +422,7 @@ export function registerGameExe(exeName: string, gameName: string, steamId?: num
   if (cleanExe.endsWith('.exe') && !isIgnoredExe(cleanExe)) {
     if (fallbackOnly && (customGameExes[cleanExe] || KNOWN_GAME_EXES[cleanExe])) return false
     customGameExes[cleanExe] = gameName.trim()
-    if (Number.isSafeInteger(steamId) && steamId! > 0 && !getNonSteamGame(gameName)) gameSteamIds.set(gameNameKey(gameName), steamId!)
+    if (Number.isSafeInteger(steamId) && steamId! > 0 && !getNonSteamGame(gameName)) gameSteamIds.set(cleanExe, steamId!)
     return true
   }
   return false
@@ -628,6 +631,39 @@ export async function autoScanInstalledGames(shouldContinue: () => boolean = () 
 
 let currentGame: ActiveDetectedGame | null = null
 let currentGamePid: number = 0
+let discordGame: (ActiveDetectedGame & { pid: number }) | null = null
+let gameDetectionPaused = false
+let gameDetectionRevision = 0
+const gameRunningListeners = new Set<(running: boolean) => void>()
+const activeGameListeners = new Set<() => void>()
+
+export function onGameRunningChange(listener: (running: boolean) => void): () => void {
+  gameRunningListeners.add(listener)
+  return () => { gameRunningListeners.delete(listener) }
+}
+
+export function onActiveGameChange(listener: () => void): () => void {
+  activeGameListeners.add(listener)
+  return () => { activeGameListeners.delete(listener) }
+}
+
+function setCurrentGame(game: ActiveDetectedGame | null, pid: number) {
+  const changed = (currentGame === null) !== (game === null)
+  const identityChanged = currentGame?.name !== game?.name
+  currentGame = game
+  currentGamePid = pid
+  if (!game) discordGame = null
+  if (changed) for (const listener of gameRunningListeners) {
+    try { listener(game !== null) }
+    catch (error) { console.warn('[ProcessMonitor] Game state listener failed:', error) }
+  }
+  if (identityChanged) for (const listener of activeGameListeners) {
+    try { listener() }
+    catch (error) { console.warn('[ProcessMonitor] Active game listener failed:', error) }
+  }
+}
+let gameWindowSnapshot: { scannedAt: number; games: { name: string; exe: string; pids: number[] }[] } | undefined
+let overlaySnapshot: { steamProfile: string | null; settings: ReturnType<typeof getAppSettings>; game: ActiveDetectedGame | null; exe?: string; pid: number; data: ReturnType<typeof buildOverlayData> } | undefined
 let missCount = 0
 let monitorInterval: NodeJS.Timeout | null = null
 let rlServiceActive = false
@@ -686,19 +722,20 @@ export function syncDiscordPresence() {
   setDiscordEnabled(settings.discordEnabled)
   setDiscordVersionVisible(settings.discordRpcShowVersion)
   const download = launcherDownloadName || (Date.now() - lastDownloadCheck < 20_000 ? lastActiveDownload?.name : undefined)
-  const mode = discordPresenceMode(settings, currentGame, download)
+  const game = discordGame ?? currentGame
+  const mode = discordPresenceMode(settings, game, download)
   if (mode === 'off') { clearDiscordActivity(); return }
   if (mode === 'download') { setDiscordDownloadActivity(download!, settings.discordRpcAnimatedText, launcherDownloadName ? { name: launcherDownloadName, source: 'Eclipse', phase: 'download' } : lastActiveDownload || undefined, settings.discordPrivacyMode); return }
   if (mode === 'idle') { setDiscordIdleActivity(settings.discordRpcAnimatedText, clipsOnly); return }
-  if (!currentGame) return
-  const roblox = isRobloxGame(currentGame.name, currentGame.exeName)
-  const experience = roblox && settings.discordRpcRobloxSubGame ? lastActiveRobloxExperience : null
+  if (!game) return
+  const roblox = isRobloxGame(game.name, game.exeName)
+  const experience = roblox && isRobloxRunning() && settings.discordRpcRobloxSubGame ? lastActiveRobloxExperience : null
   setDiscordActivity(
-    experience?.name || currentGame.name, currentGame.startTime,
+    experience?.name || game.name, game.startTime,
     settings.discordPrivacyMode, settings.discordActivityStyle,
-    gameSteamIds.get(gameNameKey(currentGame.name)), experience?.iconUrl || (roblox ? 'https://raw.githubusercontent.com/PE4CE1/EclipseLauncher/main/public/Roblox-Logo-Icon.png' : undefined),
+    gameSteamIds.get(game.exeName), experience?.iconUrl || (roblox ? 'https://raw.githubusercontent.com/PE4CE1/EclipseLauncher/main/public/Roblox-Logo-Icon.png' : undefined),
     experience ? 'in Roblox' : undefined,
-    undefined, undefined, settings.discordRpcAnimatedText, currentGamePid,
+    undefined, undefined, settings.discordRpcAnimatedText,
   )
 }
 
@@ -717,12 +754,75 @@ let isProcessScanInProgress = false
 let monitorGeneration = 0
 let previousRunningExes = new Set<string>()
 
+function syncDetectedOverlay(settings: ReturnType<typeof getAppSettings>) {
+  const steamProfile = settings.overlayRLSteam ? cachedSteamProfile() : null
+  const exe = currentGame?.exeName
+  if (!overlaySnapshot || overlaySnapshot.settings !== settings || overlaySnapshot.game !== currentGame ||
+      overlaySnapshot.exe !== exe || overlaySnapshot.pid !== currentGamePid || overlaySnapshot.steamProfile !== steamProfile) {
+    overlaySnapshot = { steamProfile, settings, game: currentGame, exe, pid: currentGamePid, data: buildOverlayData(settings, currentGame, currentGamePid, steamProfile) }
+  }
+  showOverlay(overlaySnapshot.data)
+}
+
 function persistCurrentSession(): void {
   if (!currentGame) return
   const minutes = Math.max(0, (Date.now() - currentGame.startTime) / 60000)
   const isRoblox = isRobloxGame(currentGame.name, currentGame.exeName)
   addPlaytimeRecord(isRoblox ? 'roblox' : currentGame.name, currentGame.name, minutes, isRoblox ? 999001 : undefined)
   if (isRoblox) flushRobloxExperiencePlaytime()
+}
+
+export function pauseGameDetectionForStop(): () => void {
+  gameDetectionPaused = true
+  gameDetectionRevision++
+  return () => { gameDetectionPaused = false }
+}
+
+export function gameExecutablesForStop(name: string, observedExe?: string, steamId?: number): string[] {
+  const normalized = normalizeGameName(name)
+  const exes = new Set<string>()
+  if (observedExe) exes.add(executableName(observedExe))
+  const registered = { ...KNOWN_GAME_EXES, ...customGameExes }
+  for (const [exe, label] of Object.entries(registered)) {
+    const identity = identifyGameProcess(exe, label)
+    if (isIgnoredExe(exe) || !identity || identity.bootstrap) continue
+    if ((normalized && normalizeGameName(identity.name) === normalized) || (steamId && gameSteamIds.get(exe) === steamId)) exes.add(exe)
+  }
+  const official = getNonSteamGame(name)
+  for (const exe of official?.processes || []) exes.add(exe)
+  return [...exes]
+}
+
+function finishDetectedGame(mainWindow: BrowserWindow | null) {
+  if (!currentGame) return
+  const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+  console.log(`[ProcessMonitor] Detected game stopped: ${currentGame.name}`)
+  try {
+    persistCurrentSession()
+    if (isRobloxGame(currentGame.name, currentGame.exeName)) window?.webContents.send('roblox:playtime-updated')
+  } catch (error) {
+    console.error('[ProcessMonitor] Failed to record playtime on stop:', error)
+  }
+  if (rlServiceActive) { rlServiceActive = false; stopRLService() }
+  if (robloxTrackerActive) { robloxTrackerActive = false; stopRobloxTracker(updateRobloxDiscordActivity) }
+  lastActiveRobloxExperience = null
+  stopRobloxAntiAfk()
+  onGameStoppedAutoClip()
+  try {
+    if (getAppSettings().autoRestoreOnGameStop !== false && window?.isMinimized()) window.restore()
+  } catch { /* The window can close during game teardown. */ }
+  setCurrentGame(null, 0)
+  missCount = 0
+  stopGameFpsMonitor()
+  window?.webContents.send('games:stopped')
+  requestMemoryRelief()
+  syncOverlaySettingsLive()
+}
+
+export function confirmDetectedGameStopped(expected: ActiveDetectedGame | null): boolean {
+  if (currentGame !== expected) return false
+  if (expected) finishDetectedGame(getMonitorWindow())
+  return true
 }
 
 export function startProcessMonitor(getMainWindow: () => BrowserWindow | null) {
@@ -735,16 +835,17 @@ export function startProcessMonitor(getMainWindow: () => BrowserWindow | null) {
 
   monitorInterval = setInterval(async () => {
     if (process.platform !== 'win32') return
-    if (isProcessScanInProgress) return
+    if (isProcessScanInProgress || gameDetectionPaused) return
     isProcessScanInProgress = true
 
-    const appSettings = getAppSettings()
     const mainWindow = getMainWindow()
+    const scanRevision = gameDetectionRevision
 
     // Run Windows tasklist directly without cmd.exe intermediary (hidden, zero console window)
+    const scannedAt = Date.now()
     execFile('tasklist.exe', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 10_000, maxBuffer: 4 * 1024 * 1024 }, async (err, stdout) => {
       try {
-        if (err || generation !== monitorGeneration) return
+        if (err || generation !== monitorGeneration || scanRevision !== gameDetectionRevision) return
         const processes = parseProcessSnapshot(stdout || '')
         // A malformed or incomplete command response is not evidence of a game exit.
         if (stdout?.trim() && processes.size === 0) return
@@ -760,7 +861,7 @@ export function startProcessMonitor(getMainWindow: () => BrowserWindow | null) {
         const robloxCandidates = Array.from(runningExes).filter(e => isRobloxCandidateExe(e))
         if (robloxCandidates.length > 0) {
           const robloxWindowInfo = await verifyRobloxActiveWindow(robloxCandidates)
-          if (generation !== monitorGeneration) return
+          if (generation !== monitorGeneration || scanRevision !== gameDetectionRevision) return
           if (!robloxWindowInfo.hasActiveWindow) {
             // No active Roblox window found - all detected Roblox processes are purely background/headless!
             for (const cand of robloxCandidates) {
@@ -794,6 +895,26 @@ export function startProcessMonitor(getMainWindow: () => BrowserWindow | null) {
             pid: runningExePids.get(exe) ?? 0
           })
         }
+      }
+
+      if (processes.has('javaw.exe') || processes.has('java.exe')) {
+        const javaGames = await readMinecraftJavaWindows(processes) ?? []
+        if (generation !== monitorGeneration || scanRevision !== gameDetectionRevision) return
+        for (const exe of ['javaw.exe', 'java.exe']) {
+          const matching = javaGames.filter(game => game.exe === exe)
+          if (!matching.length) continue
+          processes.set(exe, matching.map(game => game.pid))
+          foundGames.push(matching.find(game => game.pid === currentGamePid) ?? matching[0])
+        }
+      }
+
+      gameWindowSnapshot = {
+        scannedAt,
+        games: foundGames.filter(game => !game.bootstrap && game.pid > 0).map(game => ({
+          name: game.name,
+          exe: game.exe,
+          pids: processes.get(game.exe) ?? [game.pid],
+        })),
       }
 
       // Heuristic fallback for modded or variantly named executables
@@ -832,7 +953,25 @@ export function startProcessMonitor(getMainWindow: () => BrowserWindow | null) {
       let detectedName: string | null = null
       let detectedExe: string | null = null
 
-      const selected = selectGameProcess(foundGames, previousRunningExes, currentGame, currentGamePid, Date.now())
+      const firstPlayable = foundGames.find(game => !game.bootstrap)
+      const competingGames = firstPlayable && foundGames.some(game => !game.bootstrap && game.name !== firstPlayable.name)
+      const foregroundPid = competingGames && getAppSettings().discordEnabled ? await readForegroundProcessId() : undefined
+      if (generation !== monitorGeneration || scanRevision !== gameDetectionRevision) return
+      const foregroundGame = foregroundPid && foundGames.find(game => !game.bootstrap && processes.get(game.exe)?.includes(foregroundPid))
+      // Presence follows the Windows foreground game even when overlays retain a different session.
+      const presence = foregroundGame || selectGameProcess(foundGames, previousRunningExes, discordGame ?? currentGame, discordGame?.pid ?? currentGamePid, scannedAt)
+      if (presence) {
+        const sameGame = discordGame?.name === presence.name ? discordGame : currentGame?.name === presence.name ? currentGame : null
+        discordGame = { name: presence.name, exeName: presence.exe, pid: foregroundGame ? foregroundPid! : presence.pid, startTime: sameGame?.startTime ?? scannedAt }
+      }
+
+      // Read after asynchronous window checks so a scan cannot restore settings just changed in the UI.
+      const appSettings = getAppSettings()
+      const crosshairGame = identifyCrosshairGame(currentGame)
+      const keepCrosshairSession = !!crosshairGame && appSettings.overlayGameCrosshairs?.[crosshairGame]?.enabled === true
+      const selected = selectGameProcess(foundGames, previousRunningExes, currentGame, currentGamePid, Date.now(), keepCrosshairSession)
+      // Give brief process-list dropouts the same grace whether or not another game is still open.
+      if (keepCrosshairSession && selected && selected.name !== currentGame?.name && ++missCount < 3) { syncDiscordPresence(); return }
       if (selected) { detectedName = selected.name; detectedExe = selected.exe }
       previousRunningExes = runningExes
 
@@ -862,8 +1001,7 @@ export function startProcessMonitor(getMainWindow: () => BrowserWindow | null) {
           }
           console.log(`[ProcessMonitor] Detected game started: ${detectedName} (PID: ${gamePid}, binary: ${detectedExe})`)
           const startTime = Date.now()
-          currentGame = { name: detectedName, exeName: detectedExe, startTime }
-          currentGamePid = gamePid
+          setCurrentGame({ name: detectedName, exeName: detectedExe, startTime }, gamePid)
 
           // Auto-minimize on game start ONLY if explicitly configured
           if (appSettings.autoMinimizeOnGame === true) {
@@ -910,6 +1048,7 @@ export function startProcessMonitor(getMainWindow: () => BrowserWindow | null) {
           // Notify renderer
           mainWindow?.webContents.send('games:started', { 
             name: detectedName, 
+            exeName: detectedExe,
             startTime,
           })
 
@@ -928,7 +1067,7 @@ export function startProcessMonitor(getMainWindow: () => BrowserWindow | null) {
           }
         }
 
-        showOverlay(buildOverlayData(appSettings,currentGame,currentGamePid))
+        syncDetectedOverlay(appSettings)
         syncRLHud(appSettings)
         syncDiscordPresence()
         refreshDiscordActivity()
@@ -943,53 +1082,7 @@ export function startProcessMonitor(getMainWindow: () => BrowserWindow | null) {
           if (missCount < (launching && Date.now() - currentGame.startTime < 90_000 ? 10 : 3)) {
             return
           }
-          missCount = 0
-          console.log(`[ProcessMonitor] Detected game stopped: ${currentGame.name}`)
-          const isRoblox = isRobloxGame(currentGame.name, currentGame.exeName)
-          const stoppedWasRoblox = isRoblox
-          const stoppedPid = currentGamePid
-          try {
-            persistCurrentSession()
-            if (isRoblox) {
-              mainWindow?.webContents.send('roblox:playtime-updated')
-            }
-          } catch (e) {
-            console.error('[ProcessMonitor] Failed to record playtime on stop:', e)
-          }
-
-          // Stop RL service if it was running
-          if (rlServiceActive) {
-            rlServiceActive = false
-            stopRLService()
-          }
-
-          // Stop Roblox tracker if it was running
-          if (robloxTrackerActive) {
-            robloxTrackerActive = false
-            stopRobloxTracker(updateRobloxDiscordActivity)
-          }
-          lastActiveRobloxExperience = null
-          stopRobloxAntiAfk()
-
-          // Deactivate AutoClip
-          onGameStoppedAutoClip()
-
-          if (appSettings.autoRestoreOnGameStop !== false) {
-            try {
-              if (mainWindow && mainWindow.isMinimized()) {
-                mainWindow.restore()
-              }
-            } catch (_) {}
-          }
-
-          currentGame = null
-          currentGamePid = 0
-          stopGameFpsMonitor()
-          mainWindow?.webContents.send('games:stopped')
-
-          // Reclaim unused data without paging out the launcher while it is reopening.
-          requestMemoryRelief()
-          syncOverlaySettingsLive()
+          finishDetectedGame(mainWindow)
         }
 
         if (!appSettings.discordEnabled) {
@@ -1032,11 +1125,16 @@ export function getCurrentDetectedGamePid(): number {
   return currentGamePid
 }
 
+export function getDetectedGameWindows() {
+  return gameWindowSnapshot && Date.now() - gameWindowSnapshot.scannedAt < 10_000 ? gameWindowSnapshot : undefined
+}
+
 export function stopProcessMonitor(): void {
   downloadScanRevision++; steamDownloads.reset(); lastActiveDownload = null; downloadClients = { steam: false, epic: false }; clearTimeout(steamActivityRefreshTimer); steamActivityRefreshTimer = undefined
   monitorGeneration++
   if (monitorInterval) clearInterval(monitorInterval)
   monitorInterval = null
+  gameWindowSnapshot = undefined
   resetCurrentDetectedGame()
   previousRunningExes.clear()
 }
@@ -1059,9 +1157,9 @@ export function resetCurrentDetectedGame() {
     stopRobloxAntiAfk()
     stopGameFpsMonitor()
     onGameStoppedAutoClip()
-    currentGame = null
-    currentGamePid = 0
+    setCurrentGame(null, 0)
     missCount = 0
+    overlaySnapshot = undefined
     hideOverlay()
     syncDiscordPresence()
   }
@@ -1079,7 +1177,7 @@ export function syncOverlaySettingsLive(explicitSettings?: any) {
     if (appSettings.overlayRobloxAntiAfk) startRobloxAntiAfk()
     else stopRobloxAntiAfk()
   }
-  showOverlay(buildOverlayData(appSettings,currentGame,currentGamePid))
+  syncDetectedOverlay(appSettings)
   syncRLHud(appSettings)
 
   const trackRoblox = !!currentGame && isRobloxGame(currentGame.name, currentGame.exeName) && appSettings.discordRpcRobloxSubGame !== false && appSettings.discordEnabled

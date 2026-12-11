@@ -14,6 +14,16 @@ app.whenReady().then(async()=>{
   },{dirname:path.join(root,'dist-electron')})('electron/overlayManager.ts')
   ipcMain.on('account:get-identity-sync',event=>event.returnValue=null)
   ipcMain.handle('settings:get',()=>settings)
+  let airPlay = { availability: 'available', phase: 'idle', receiverName: 'Eclipse - Fixture',
+    quality: { resolution: '1080p', maxFps: 60, latency: 'low' } }
+  const airPlayUpdate = patch => {
+    airPlay = { ...airPlay, ...patch }
+    window.webContents.send('stream:airplay-update', airPlay)
+    return airPlay
+  }
+  ipcMain.handle('stream:airplay-status', () => airPlay)
+  ipcMain.handle('stream:airplay-start', (_event, quality) => airPlayUpdate({ phase: 'waiting', quality, pairingCode: '0427' }))
+  ipcMain.handle('stream:airplay-stop', () => airPlayUpdate({ phase: 'idle', pairingCode: undefined }))
   ipcMain.handle('settings:set',(_event,patch)=>{if(failNextWrite){failNextWrite=false;return{success:false,error:'Fixture disk full'}}settings={...settings,...patch};calls.push(patch);if(process.env.ECLIPSE_GAME_CROSSHAIRS_UI)manager.getOverlayWindow()?.webContents.send('settings:update',settings);manager.showOverlay(build(settings,simulatedGame));return{success:true}})
   ipcMain.handle('sources:get-all-cached',()=>[]);ipcMain.handle('fps:get-access',()=>({supported:false,ready:false,pending:false,status:'idle'}))
   ipcMain.handle('rl:get-detected-player',()=>null)
@@ -75,6 +85,24 @@ app.whenReady().then(async()=>{
     manager.hideOverlay(true);window.destroy();app.exit(0);return
   }
   await until(()=>evaluate('!!window.__overlaySettings&&!!document.querySelector("#overlay-scope-always")'))
+  if (process.env.ECLIPSE_AIRPLAY_SETTINGS_UI) {
+    assert.equal(await evaluate('!!document.querySelector(".airplay-settings-body")'), false)
+    assert.ok(await evaluate('document.querySelector(".airplay-settings-card").getBoundingClientRect().height < 60'))
+    await evaluate('document.querySelector(".airplay-settings-heading").click(); true')
+    await until(() => evaluate('document.querySelector(".airplay-settings-heading").getAttribute("aria-expanded")==="true"'))
+    assert.equal(await evaluate('document.querySelector(".airplay-options button[aria-pressed=true]").textContent'), '1080p')
+    await evaluate('[...document.querySelectorAll(".airplay-options button")].find(button=>button.textContent==="4K").click(); true')
+    await evaluate('document.querySelector(".airplay-primary").click(); true')
+    await until(() => evaluate('document.querySelector(".airplay-settings-code strong")?.textContent==="0427"'))
+    assert.deepEqual(airPlay.quality, { resolution: '4K', maxFps: 60, latency: 'low' })
+    assert.equal(await evaluate('document.querySelector(".airplay-preferences").disabled'), true)
+    await evaluate('document.querySelector(".airplay-primary").click(); true')
+    await until(() => evaluate('!document.querySelector(".airplay-settings-code")'))
+    window.destroy()
+    console.log('PASS AirPlay settings expand, persist quality, start and display the PIN, and stop in place')
+    app.exit(0)
+    return
+  }
   await capture('settings-off.png')
   failNextWrite=true
   await click(performanceSwitch)

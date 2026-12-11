@@ -34,7 +34,7 @@ async function verify(directory) {
   assert.ok(fs.existsSync(path.join(resources, 'app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg.exe')))
   assert.ok(fs.existsSync(path.join(resources, 'app.asar.unpacked/electron/native/ProcessAudioCapture.exe')))
   const nativeRoot = path.join(resources, 'app.asar.unpacked/electron/native')
-  for (const name of ['NativeVideoCapture.wgc.exe','NativeCaptureHost.exe','NativeDisplayInfo.exe','ProcessAudioCapture.apo.exe']) assert.ok(fs.existsSync(path.join(nativeRoot,name)), 'Missing native recording helper: '+name)
+  for (const name of ['NativeVideoCapture.wgc.exe','NativeCaptureHost.exe','NativeDisplayInfo.exe','ProcessAudioCapture.apo.exe','EclipseUpdate.exe']) assert.ok(fs.existsSync(path.join(nativeRoot,name)), 'Missing native helper: '+name)
   const audioBuild = JSON.parse(asar.extractFile(archive,path.join('electron','native','audio-capture.json')).toString())
   assert.match(audioBuild.file,/^ProcessAudioCapture\.pcm\.[a-f0-9]{12}\.exe$/)
   assert.ok(fs.existsSync(path.join(nativeRoot,audioBuild.file)), 'Current native audio helper missing')

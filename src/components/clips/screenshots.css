@@ -1,0 +1,37 @@
+.screenshot-gallery { height:100%; padding:28px 36px 48px; }
+.screenshot-header { display:flex; align-items:flex-end; justify-content:space-between; margin-bottom:24px; }
+.screenshot-header h1 { margin:8px 0 3px; color:#f4eee9; font-size:30px; font-weight:650; letter-spacing:-.04em; }
+.screenshot-header p { color:#a9a1a0; font-size:13px; }
+.screenshot-header kbd { padding:2px 6px; border:1px solid #ffffff24; border-radius:4px; color:#f5d6be; }
+.screenshot-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr)); gap:18px; }
+.screenshot-card { display:grid; text-align:left; overflow:hidden; border:1px solid #ffffff12; border-radius:9px; background:#ffffff05; color:#ddd3ce; }
+.screenshot-card:hover { border-color:#efb58d70; }
+.screenshot-card img { width:100%; aspect-ratio:16/9; object-fit:contain; background:#100e10; }
+.screenshot-card span { padding:9px 12px; font-size:12px; }
+.screenshot-empty { min-height:44vh; display:grid; place-content:center; justify-items:center; gap:12px; color:#a99b96; }
+.screenshot-dialog {
+  --screenshot-gutter:clamp(16px,4vw,48px);
+  position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none;
+  margin:0; padding:var(--screenshot-gutter); border:0; overflow:hidden;
+  background:#0a080bea; color:#eee3dc; -webkit-app-region:no-drag;
+}
+.screenshot-dialog[open] { display:grid; place-items:center; animation:screenshot-preview-in 170ms ease-out both; }
+.screenshot-dialog::backdrop { background:transparent; }
+.screenshot-dialog-content {
+  width:max-content; max-width:min(100%,1500px); max-height:100%; overflow:auto;
+  border:1px solid #ffffff27; border-radius:12px; background:#181417;
+  box-shadow:0 16px 48px #0006;
+}
+.screenshot-dialog-bar {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px;
+  border-bottom:1px solid #ffffff16;
+}
+.screenshot-dialog-bar time { margin-right:auto; padding-inline:6px; font-size:12px; }
+.screenshot-dialog-close { width:36px; height:36px; padding:0; }
+.screenshot-dialog-bar button:focus-visible { outline:2px solid #d99d69; outline-offset:-2px; }
+.screenshot-dialog img {
+  display:block; margin-inline:auto; max-width:100%;
+  max-height:calc(var(--layout-viewport-height, 100dvh) - 2 * var(--screenshot-gutter) - 64px); object-fit:contain;
+}
+@keyframes screenshot-preview-in { from { opacity:0 } to { opacity:1 } }
+@media (prefers-reduced-motion:reduce) { .screenshot-dialog[open] { animation:none; } }

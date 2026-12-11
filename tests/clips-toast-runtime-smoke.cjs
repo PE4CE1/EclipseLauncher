@@ -1,4 +1,5 @@
 const { app, session, protocol } = require('electron'), path = require('node:path'), assert = require('node:assert/strict')
+const fs = require('node:fs')
 const root = path.resolve(__dirname, '..'), started = []
 const load = require('./download-loader.cjs')({
   './metricsService': { startMetricsService() { started.push('metrics') }, stopMetricsService() {} },
@@ -28,6 +29,34 @@ app.whenReady().then(async () => {
   await until(() => window.isVisible())
   const evaluate = code => window.webContents.executeJavaScript(code, true)
   await until(() => evaluate('!!document.getElementById("eclipse-clip-toast")'))
+  const savePosition = position => fs.writeFileSync(path.join(app.getPath('userData'), 'settings.json'), JSON.stringify({ overlayClipToastPosition: position }))
+  const assertPosition = async position => {
+    const layout = await evaluate(`(() => {
+      const toast = document.getElementById('eclipse-clip-toast')
+      const bounds = element => element.getBoundingClientRect()
+      const rect = bounds(toast)
+      const art = bounds(toast.querySelector('.clip-toast-art'))
+      const copy = bounds(toast.querySelector('.clip-toast-copy'))
+      const meter = toast.querySelector('.clip-toast-meter > span')
+      const sweep = toast.querySelector('.clip-toast-sweep')
+      return { position: toast.dataset.position, left: rect.left, right: innerWidth - rect.right, top: rect.top, bottom: innerHeight - rect.bottom,
+        artOnRight: art.left > copy.left, textDirection: getComputedStyle(toast).direction, meterWidth: meter.clientWidth,
+        meterOrigin: parseFloat(getComputedStyle(meter).transformOrigin), sweepOrigin: parseFloat(getComputedStyle(sweep).transformOrigin), sweepWidth: sweep.clientWidth,
+        direction: getComputedStyle(toast).getPropertyValue('--clip-toast-direction').trim() }
+    })()`)
+    const side = position.endsWith('left') ? 'left' : 'right', mirrored = side === 'left'
+    const verticalSide = position.startsWith('top') ? 'top' : 'bottom'
+    assert.equal(layout.position, position)
+    assert.ok(Math.abs(layout[side] - 22) < 1, JSON.stringify(layout))
+    assert.ok(Math.abs(layout[verticalSide] - (verticalSide === 'top' ? 22 : 72)) < 1, JSON.stringify(layout))
+    assert.equal(layout.artOnRight, mirrored)
+    assert.equal(layout.textDirection, 'ltr')
+    assert.equal(layout.meterOrigin, mirrored ? layout.meterWidth : 0)
+    if (layout.sweepWidth) assert.equal(layout.sweepOrigin, mirrored ? layout.sweepWidth : 0)
+    assert.equal(layout.direction, mirrored ? '-1' : '1')
+  }
+  await assertPosition('bottom-right')
+  savePosition('top-left')
   assert.equal(await evaluate('document.querySelector(".clip-toast-heading strong").textContent'),'Saving clip…')
   await evaluate('window.__initialClipToast = document.getElementById("eclipse-clip-toast"); true')
   assert.equal(await evaluate('window.electronAPI.appMode'), clipsOnly?'clips':'launcher')
@@ -42,6 +71,7 @@ app.whenReady().then(async () => {
   manager.showClipSavedToast({requestId,status:'saved',gameTitle:'Fortnite',duration:28})
   await until(() => evaluate('document.querySelector(".clip-toast-heading strong")?.textContent === "Clip Saved"'))
   assert.equal(await evaluate('document.getElementById("eclipse-clip-toast") === window.__initialClipToast'),true,'Saving must update in place without a second spawn animation')
+  await assertPosition('bottom-right')
   manager.showClipSavedToast({requestId,status:'saving',previewOnly:true,thumbnailUrl:preview})
   assert.equal(await evaluate('document.querySelector(".clip-toast-heading strong").textContent'),'Clip Saved','A delayed thumbnail cannot turn a saved clip back into saving')
   manager.showClipSavedToast({requestId:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',status:'saved',gameTitle:'Old game'})
@@ -51,8 +81,15 @@ app.whenReady().then(async () => {
   manager.showClipSavedToast({requestId,status:'saved'})
   manager.showClipSavedToast({requestId,status:'saving',previewOnly:true,thumbnailUrl:preview})
   assert.equal(window.isVisible(),false,'Late completion must not replay a dismissed clip notification')
+  for (const [index, position] of ['top-left', 'top-right', 'bottom-left'].entries()) {
+    savePosition(position)
+    const id = index + 1
+    manager.showClipSavedToast({ id, requestId: `0000000${index}-0000-0000-0000-000000000000`, status: 'saving' })
+    await until(() => evaluate(`document.getElementById('eclipse-clip-toast')?.dataset.clipToastId === '${id}'`))
+    await assertPosition(position)
+  }
   manager.hideOverlay(true)
-  console.log((clipsOnly?'Clips-only':'Full launcher')+' toast passed: immediate saving status, in-place completion, stale completion ignored, automatic dismissal, no extra HUD services')
+  console.log((clipsOnly?'Clips-only':'Full launcher')+' toast passed: all four corners, mirrored layout, in-place completion, stale completion ignored, automatic dismissal, no extra HUD services')
   app.exit(0)
 }).catch(error => { console.error(error); app.exit(1) })
 setTimeout(() => app.exit(1), 20000).unref()
