@@ -1,0 +1,175 @@
+/* Steam Desktop • Eclipse. Keep the existing layout flow, container breakpoints and keyboard controls. */
+:root {
+  --theme-rail: #191d25;
+  --theme-line: #ffffff12;
+  --theme-card: #272d36;
+  --theme-selected: #3e5069;
+  --theme-hover: #343e4c;
+  --theme-highlight: #91d6ff;
+  --theme-text: #e4e9f1;
+  --steam-strip: linear-gradient(100deg, #129af5, #1a69a6 28%, #18537c 90%);
+  --steam-control: linear-gradient(110deg, #3e4755, #353d49);
+}
+:root .launcher-shell {
+  font-family: var(--eclipse-font-family, "Segoe UI"), sans-serif;
+  scrollbar-color: #5b6573 #20242b;
+}
+:root .launcher-shell .drag-region.h-8 { background: #191d25; color: #b6c1ce; }
+:root .launcher-shell :is(.topbar, .topbar[data-game-open], .launcher-toolbar.sticky) {
+  background: #191d25;
+  border-bottom: 1px solid #10151b;
+  box-shadow: 0 2px 6px #0003;
+}
+:root .launcher-shell :is(.topbar-action, .topbar button, .app-select-trigger),
+:root :is(.app-dropdown-surface, .app-select-menu) { border-radius: 3px; }
+:root .launcher-shell .topbar-action:is(:hover,[data-open]) { color:#fff; background:#374655; }
+
+/* Dense library rail. A long name can wrap, and the sliding selection still measures the actual row. */
+:root .launcher-shell .launcher-sidebar {
+  width: clamp(244px, 17vw, 320px);
+  background: linear-gradient(#21262f, #252a32 42%, #23272e);
+  border-right: 1px solid #11151b;
+  box-shadow: 4px 0 13px #0002;
+  --sidebar-selection-fill: #3e5069;
+  --sidebar-selection-shadow: none;
+  --sidebar-selection-glow: none;
+  --sidebar-selection-mark: #39afff;
+}
+:root .launcher-sidebar .sidebar-navigation { padding: 4px 6px 12px; gap: 2px; }
+:root .launcher-shell .launcher-sidebar .sidebar-item {
+  height: 33px; min-height: 0; border: 0; border-radius: 2px;
+  padding: 0 13px; font-size: 13px; font-weight: 500; color: #ced5de;
+}
+:root .launcher-shell .launcher-sidebar .sidebar-item.active { color: #fff; background-color: #3e5069; }
+:root .launcher-sidebar .sidebar-selection-indicator { border-radius: 1px; }
+:root .launcher-sidebar .sidebar-installed-scroll {
+  scrollbar-width: thin; scrollbar-color: #606976 transparent;
+}
+:root .launcher-sidebar :has(+ .sidebar-installed-scroll) {
+  background: linear-gradient(100deg, #303946, #252b34);
+  border-top: 1px solid #ffffff0a; padding: 5px 12px;
+}
+:root .launcher-sidebar :has(+ .sidebar-installed-scroll) > :first-child { color: #c4d6e8; letter-spacing: .06em; }
+:root .launcher-sidebar .sidebar-installed-games { padding: 2px 0; gap: 0; }
+:root .launcher-sidebar .sidebar-installed-games .sidebar-game-item {
+  padding: 3px 10px 3px 18px; min-height: 25px; gap: 7px; border-radius: 0;
+  box-shadow: none; color: #c0c6d1;
+}
+:root .launcher-sidebar .sidebar-game-item > :first-child {
+  width: 19px; height: 19px; border-radius: 1px; box-shadow: none;
+}
+:root .launcher-sidebar .sidebar-game-item > span.flex-1 { color: inherit; font-size: 12.5px; line-height: 17px; }
+:root .launcher-sidebar .sidebar-game-item:hover { background-color: #374251; color: white; }
+:root .launcher-sidebar .sidebar-game-item.active { background-color: #3e5069; color: #fff; }
+:root .launcher-sidebar [data-sidebar-footer] { background: #191d25; padding: 6px 14px; border-top: 1px solid #363d48; }
+
+/* The artwork remains full bleed. The control rail is solid enough to read on bright covers. */
+:root .launcher-shell .game-detail-modal-overlay {
+  background: radial-gradient(ellipse at 68% 0, #354353, transparent 62%), linear-gradient(#2c313c, #1e2127);
+}
+:root .game-detail-hero .game-detail-scenery { mask-image: linear-gradient(#000 58%, #000b 85%, #0006); }
+:root .game-detail-hero .game-heading:has(.game-command-row) { inset-inline: 0; bottom: 0; gap: 10px; }
+:root .game-heading:has(.game-command-row) .game-identity { padding-inline: clamp(18px, 2cqw, 36px); text-shadow: 0 2px 6px #000; }
+:root .game-heading .game-facts { color: #bdc5cc; }
+:root .game-heading .game-command-row {
+  padding: 11px clamp(14px, 1.65cqw, 28px); gap: 9px 14px;
+  background: linear-gradient(100deg, #20242aea, #282f39ee 55%, #20252cf7);
+  border-block: 1px solid #ffffff14;
+}
+:root .game-heading .game-actions { gap: 6px; }
+:root .game-detail-hero :is(.game-actions > button, .game-quick-link, .game-badges > button) {
+  border-radius: 2px; box-shadow: none;
+}
+:root .game-detail-hero :is(.game-launch:not([data-running]), .game-actions > button.px-6:has(> .lucide-play, > img[alt="Steam"])) {
+  background: linear-gradient(105deg, #58be27, #13af50);
+  border: 0; color: #fff; min-width: clamp(108px, 12cqw, 164px); padding-inline: 15px;
+  text-transform: uppercase; letter-spacing: .04em; font-weight: 600; font-size: 15px;
+  box-shadow: inset 0 1px #ffffff25, 0 2px 4px #0002;
+}
+:root .game-detail-hero .game-actions > button.px-6:has(> .lucide-play, > img[alt="Steam"]) { order: -1; }
+:root .game-detail-hero .game-launch[data-running] { background: linear-gradient(100deg,#219bda,#2664b7); color: white; }
+:root .game-detail-hero .game-actions :is(.game-launch, button.px-6):enabled:hover { filter: brightness(1.13); }
+:root .game-activity { border: 0; }
+:root .game-activity :is(dt,svg) { color: #acb6c4; }
+:root .game-activity dd { color: #e4e9ed; font-weight: 500; }
+:root .game-activity dd[data-playing] { color: #a4d75b; }
+:root .game-detail-hero :is(.game-downloads,.game-owned,.game-quick-link) {
+  background: var(--steam-control); color: #d3dae2; border-color: transparent; font-weight: 500;
+}
+:root .game-detail-hero :is(.game-downloads,.game-owned,.game-quick-link):enabled:hover { background: #536376; color: white; }
+:root .game-detail-hero :is(.game-key-price,.game-key-price span,.game-quick-link--keys > svg) { color: #9adaff; border: none; }
+:root .game-detail-hero .game-key-price { background: #202b38; }
+:root .game-detail-scroll > div.w-full:not(.game-detail-hero) { padding-inline: clamp(16px,1.8vw,32px); }
+:root .launcher-shell .game-detail-panel {
+  background: linear-gradient(105deg, #283543, #242c36); border-radius: 2px; border: 1px solid #ffffff0d;
+  border-top: 2px solid #299be0; box-shadow: 0 3px 12px #0003;
+}
+:root .game-detail-panel span.uppercase { color: #adbccc; }
+:root .game-detail-scroll :is(h2,h3).uppercase { color: #b6c7d7; letter-spacing: .065em; }
+:root .game-detail-scroll :is(.aspect-video,[data-media-index]) { border-radius: 2px; }
+:root .game-detail-scroll div:has(> h3 > .lucide-layers) {
+  background: var(--steam-strip); padding: 6px 12px; margin-bottom: 10px;
+}
+:root .game-detail-scroll div:has(> h3 > .lucide-layers) > :is(h3,span) { color: white; }
+@media (max-width:1023px) {
+  :root .game-detail-panel > div:nth-child(2) { border-top: 0; padding-top: 0; }
+}
+
+/* Library shelves, news and discovery */
+:root .home-view .home-discovery-nav {
+  padding-inline: 14px; min-height: 44px; flex-wrap: wrap; row-gap: 6px;
+  border-radius: 2px; background: linear-gradient(100deg,#34485f,#243850); border: 0; box-shadow: 0 3px 9px #0004;
+}
+:root .home-view :is(.home-discovery-nav > span, .home-hero-kicker) { color: #87cff8; }
+:root .home-view .home-hero-kicker::before { background: #87cff8; }
+:root .home-view .hero-actions > button { border-radius: 2px; }
+:root .home-view .hero-actions .btn-primary { background: linear-gradient(110deg,#118bd3,#2264b7); color: white; }
+:root .home-view .hero-actions .btn-primary svg { fill: currentColor; color: white; }
+:root .home-view .hero-actions .btn-primary:hover { background: #1899e3; }
+:root .home-view .home-discovery-nav .home-catalogue-link { padding: 5px 9px; }
+:root .home-view .home-row-heading p { margin-top: 2px; }
+:root .home-view .home-row-more { padding: 4px 8px; }
+:root .home-view div:has(> .home-row-heading) { margin-bottom: 0; }
+:root .home-view div:has(> .home-row-heading) + .carousel-container { margin-top: 0; padding-top: 12px; }
+:root .home-discovery-nav button { border-radius: 1px; color: #d6e2eb; }
+:root .home-discovery-nav button:hover { color: white; background: #198fd7; }
+:root .home-view :is(.home-section-heading,.release-calendar-heading,div:has(> .home-row-heading)) {
+  background: var(--steam-strip); border-radius: 1px; padding: 7px 12px; box-shadow: 0 3px 8px #0003;
+}
+:root .home-view :is(.home-section-heading,.release-calendar-heading,.home-row-heading) :is(h2,h3) {
+  font-size: 14px; text-transform: uppercase; letter-spacing: .055em; font-weight: 600; color: white;
+}
+:root .home-view :is(.home-section-heading,.release-calendar-heading,.home-row-heading) p { color: #d9e8f4; }
+:root .launcher-shell :is(.store-game-card, .library-grid-card, .library-list-card, .home-update-card, .release-calendar-card) {
+  border-radius: 2px; border-color: #ffffff08; box-shadow: 0 3px 10px #0005;
+  background: linear-gradient(125deg,#2c3846,#232a34); color: #e2e8ef;
+}
+:root .launcher-shell :is(.store-game-card,.library-grid-card,.library-list-card,.home-update-card,.release-calendar-card):hover {
+  border-color: #76caff; box-shadow: 0 4px 16px #0007; background: #35485a;
+}
+:root .launcher-shell :is(.store-card-art,.library-card-art,.library-list-art,.home-update-image) { border-radius: 1px; }
+:root .launcher-shell .store-card-art :is(img,.rounded-xl) { border-radius: 1px; }
+:root .launcher-shell .store-game-card > .mt-3 { margin-top: 0; padding: 9px 8px 11px; }
+:root .launcher-shell .library-list-card { padding: 7px 12px; }
+:root .launcher-shell :is(.home-row-more,.home-updates-more,.home-catalogue-link) { border-radius: 2px; color: white; background-color: #ffffff12; }
+
+/* Desktop surfaces, also used in the docked Friends view. */
+:root .launcher-shell :is(.settings-nav-group > button, .settings-content-body > div > section, .settings-glass-card, .appearance-card, .clip-library-toolbar button:not([role=switch])),
+:root .friends-window :is(.friends-toolbar label,.friends-add,.friends-chat-bubble,.friends-chat-composer) { border-radius: 3px; }
+:root .launcher-shell .settings-navigation { background: #202630; }
+:root .launcher-shell .settings-nav-group > button[aria-current] { border-color: transparent; box-shadow: inset 3px 0 #28a9ff; background: #374a60; color: white; }
+:root .friends-window { background: linear-gradient(#222b38,#1b2029); color: #dce5ee; }
+:root .friends-window .friends-titlebar { background: #161c24; border-bottom: 1px solid #10151c; }
+:root .friends-window .friends-tabs > button[aria-selected=true] { color: #72ccff; }
+:root .friends-window .friends-chat-bubble[data-own] { background: #253f57; border-color: #3d5973; }
+:root .friends-window :is(.friends-add,.friends-chat-heading strong,.friend-row:not([data-offline]) .friend-open strong) { color: #8ed3ff; }
+:root .friends-window .friend-row .friend-open:has([data-playing]) :is(strong,[data-playing]) { color:#b3df6c; }
+:root .friends-window .friend-row[data-offline] .friend-open strong { color: #a7afbf; }
+:root .friends-window .friend-row { border-radius: 1px; }
+:root .friends-window .friend-row:hover { background: #344356; }
+:root .friends-window .friends-toolbar label { background: #131921; border-color: #0e131a; }
+:root .friends-window .friends-chat-gif-picker { --gif-accent: #66c0f4; }
+@container (max-width: 760px) {
+  :root .game-heading .game-command-row { padding: 8px 12px; }
+  :root .game-heading .game-quick-actions { margin-inline-start: 0; }
+}

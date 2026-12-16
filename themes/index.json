@@ -1,5 +1,15 @@
 [
   {
+    "id": "steam-desktop",
+    "name": "Steam Desktop",
+    "author": "Eclipse",
+    "accentColor": "#66c0f4",
+    "description": "Steam-inspired desktop library with compact game rows, blue shelves and green play buttons. Unofficial theme.",
+    "tag": "Desktop",
+    "file": "steam-desktop.css",
+    "url": "https://raw.githubusercontent.com/PE4CE1/EclipseLauncher/main/themes/steam-desktop.css"
+  },
+  {
     "id": "liquid-glass",
     "name": "Liquid Glass",
     "author": "Aero",
