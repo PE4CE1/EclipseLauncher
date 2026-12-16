@@ -1,175 +1,542 @@
-/* Steam Desktop • Eclipse. Keep the existing layout flow, container breakpoints and keyboard controls. */
+/* Steam Desktop • Eclipse. Only this stylesheet is loaded when the theme is active. */
 :root {
-  --theme-rail: #191d25;
-  --theme-line: #ffffff12;
-  --theme-card: #272d36;
-  --theme-selected: #3e5069;
+  --theme-rail: #171d25;
+  --theme-line: #ffffff10;
+  --theme-card: #272d37;
+  --theme-selected: #3e4e67;
   --theme-hover: #343e4c;
   --theme-highlight: #91d6ff;
   --theme-text: #e4e9f1;
-  --steam-strip: linear-gradient(100deg, #129af5, #1a69a6 28%, #18537c 90%);
+  --steam-blue: #1a9fff;
+  --steam-label: #9da9b9;
+  --steam-well: #191f28;
+  --steam-button: #ffffff12;
   --steam-control: linear-gradient(110deg, #3e4755, #353d49);
+  --steam-action: linear-gradient(96deg, #47a8f4, #1a7be4 60%, #2959ba);
+  --steam-play: linear-gradient(100deg, #60bf22 0%, #35bc36 48%, #14ae56 100%);
+  --steam-strip: linear-gradient(103deg, #1a9fff 0%, #146ca8 25%, #18537c 95%);
+  --steam-pane: radial-gradient(ellipse at 70% 130%, #829ec130, transparent 70%), linear-gradient(120deg, #ffffff08, #ffffff04);
+  --steam-lift: 0 3px 7px #0009, 0 1px 2px #0005;
+  --steam-gutter: clamp(16px, 1.3vw, 26px);
+  --steam-bar: 48px;
 }
 :root .launcher-shell {
-  font-family: var(--eclipse-font-family, "Segoe UI"), sans-serif;
-  scrollbar-color: #5b6573 #20242b;
+  font-family: var(--eclipse-ui-font, "Segoe UI"), Arial, sans-serif;
+  scrollbar-color: #5b6270 transparent;
+  background-color: #171d25;
 }
-:root .launcher-shell .drag-region.h-8 { background: #191d25; color: #b6c1ce; }
-:root .launcher-shell :is(.topbar, .topbar[data-game-open], .launcher-toolbar.sticky) {
-  background: #191d25;
-  border-bottom: 1px solid #10151b;
-  box-shadow: 0 2px 6px #0003;
+:root .launcher-shell .launcher-content {
+  background: linear-gradient(135deg, #303541, #292e37 50%, #232831);
 }
-:root .launcher-shell :is(.topbar-action, .topbar button, .app-select-trigger),
-:root :is(.app-dropdown-surface, .app-select-menu) { border-radius: 3px; }
-:root .launcher-shell .topbar-action:is(:hover,[data-open]) { color:#fff; background:#374655; }
+:root .launcher-shell .drag-region.h-8 { background: var(--theme-rail); color: #b6c1ce; }
+:root .launcher-shell .drag-region.h-8 [data-eclipse-trigger] + span {
+  font-size: 13px; font-weight: 500; text-transform: none; letter-spacing: 0; color: #a3acb9;
+}
+:root .launcher-shell :is(.topbar, .topbar[data-game-open]) {
+  height: var(--steam-bar); padding-inline: var(--steam-gutter);
+  background: var(--theme-rail); border: none; backdrop-filter: none; box-shadow: 0 2px 6px #0004;
+}
+:root .launcher-content [data-view-scene].pt-16 { padding-top: var(--steam-bar); }
+:root .launcher-shell .topbar :is(h1,#topbar-game-back) {
+  display: inline-block; line-height: 28px; color: var(--steam-blue); font-size: 17px;
+  font-weight: 650; letter-spacing: .02em; text-transform: uppercase; box-shadow: inset 0 -3px var(--steam-blue);
+}
+:root .topbar #topbar-game-back:hover { color: #95d5ff; }
+:root .launcher-shell .topbar-action {
+  min-width: 38px; height: 28px; background: #272d37; border: 0; border-radius: 2px; color: #b1b8c2;
+}
+:root .launcher-shell .topbar-controller-icon { color: #b7c5d4; }
+:root .launcher-shell .topbar-action:is(:hover,[data-open]) { color: white; background: #385571; }
+:root .launcher-shell .topbar-action[data-open] { background: #1488d7; }
+:root .topbar input[type=text], :root .topbar input[type=search] {
+  background: #10151b; border: 1px solid #394451; border-radius: 2px;
+}
+:root .launcher-shell :is(.topbar button, .app-select-trigger), :root :is(.app-dropdown-surface,.app-select-menu) { border-radius: 2px; }
+:root .launcher-shell :is(.app-select-trigger, .quick-access > button) { background: var(--steam-button); border-color: transparent; color: #c9d1da; }
+:root .launcher-shell :is(.app-select-trigger,.quick-access > button):is(:enabled:hover,[aria-expanded=true],[data-active]) {
+  color: white; background: #455566;
+}
+:root :is(.app-dropdown-surface, .app-select-menu) {
+  --theme-raised: #2b303b;
+  box-shadow: 0 8px 26px #0008, 0 2px 6px #0006; border: 1px solid #48505c;
+}
+:root .app-select-menu button { border-radius: 1px; color: #d3dae2; }
+:root .app-select-menu button:hover { color: white; background: #475d74; }
 
-/* Dense library rail. A long name can wrap, and the sliding selection still measures the actual row. */
+/* Rail and profile. Preserve Eclipse's measured selection and variable-height game names. */
 :root .launcher-shell .launcher-sidebar {
-  width: clamp(244px, 17vw, 320px);
-  background: linear-gradient(#21262f, #252a32 42%, #23272e);
-  border-right: 1px solid #11151b;
-  box-shadow: 4px 0 13px #0002;
-  --sidebar-selection-fill: #3e5069;
+  width: clamp(232px, 17.1vw, 330px);
+  background: linear-gradient(155deg,#292e37,#22262e 85%); color: #d1d6de;
+  border-right: 1px solid #141820; box-shadow: 2px 0 6px #0003;
+  --sidebar-selection-fill: var(--theme-selected);
+  --sidebar-selection-edge: transparent;
   --sidebar-selection-shadow: none;
   --sidebar-selection-glow: none;
-  --sidebar-selection-mark: #39afff;
+  --sidebar-selection-mark: var(--steam-blue);
 }
-:root .launcher-sidebar .sidebar-navigation { padding: 4px 6px 12px; gap: 2px; }
+:root .launcher-sidebar > div:has(> #sidebar-profile-menu) {
+  background: var(--theme-rail); height: var(--steam-bar); padding: 4px 8px 8px; flex: none;
+}
+:root .launcher-sidebar #sidebar-profile-menu {
+  height: 36px; margin: 0; padding: 3px 10px 3px 4px; gap: 9px; border-radius: 2px;
+  background: linear-gradient(100deg,#283647,#252c37); color: #66c0f4;
+}
+:root .launcher-sidebar #sidebar-profile-menu:is(:hover,[aria-expanded=true]) { background: #374455; }
+:root #sidebar-profile-menu p { color: #7acaff; font-size: 14px; text-transform: none; font-weight: 500; letter-spacing: .01em; }
+:root #sidebar-profile-menu .profile-avatar { width: 28px; height: 28px; border-radius: 1px; }
+:root #sidebar-profile-menu .profile-avatar:not([data-steam-frame]) { border: 1px solid #63bce9; }
+:root #sidebar-profile-menu .profile-avatar:not([data-steam-frame]) img { border-radius: 0; }
+:root #sidebar-profile-menu .profile-avatar > i { height: 9px; width: 9px; border-color: #283647; }
+:root #sidebar-profile-dropdown button { border-radius: 1px; color: #d1d8e1; }
+:root #sidebar-profile-dropdown button:hover { background: #44566d; color: #fff; }
+:root .launcher-sidebar .quick-access { gap: 3px; margin: 6px 6px 2px; }
+:root .launcher-sidebar .quick-access > button[data-quick-slot] {
+  flex: 1; height: 26px; border: none; border-radius: 2px; background-color: #ffffff0a;
+}
+:root .launcher-sidebar .quick-access > button[data-empty] { color: #8994a4; }
+:root .launcher-sidebar .quick-access > button[data-quick-edit] { border-radius: 2px; height: 26px; }
+:root .launcher-sidebar .sidebar-navigation { padding: 4px 6px 10px; gap: 1px; }
 :root .launcher-shell .launcher-sidebar .sidebar-item {
-  height: 33px; min-height: 0; border: 0; border-radius: 2px;
-  padding: 0 13px; font-size: 13px; font-weight: 500; color: #ced5de;
+  height: 31px; min-height: 0; border: none; border-radius: 1px; gap: 10px;
+  padding: 0 11px; font-size: 13px; font-weight: 500; color: #c8cfd8;
 }
-:root .launcher-shell .launcher-sidebar .sidebar-item.active { color: #fff; background-color: #3e5069; }
-:root .launcher-sidebar .sidebar-selection-indicator { border-radius: 1px; }
-:root .launcher-sidebar .sidebar-installed-scroll {
-  scrollbar-width: thin; scrollbar-color: #606976 transparent;
+:root .launcher-sidebar .sidebar-item > svg { width: 15px; color: #a2adbc; }
+:root .launcher-sidebar .sidebar-item > .ml-auto { border-radius: 1px; color: #adb9c8; background: #15191e66; }
+:root .launcher-shell .launcher-sidebar .sidebar-item.active { color: #fff; font-weight: 600; }
+:root .launcher-shell .launcher-sidebar .sidebar-item:hover:not(.active) { background: #ffffff0e; color: #fff; }
+:root .launcher-sidebar .sidebar-navigation .sidebar-item.active > svg { color: #81ceff; }
+:root .launcher-sidebar .sidebar-selection-indicator { border-radius: 0; }
+:root .launcher-sidebar :is(.sidebar-item,.sidebar-selection-indicator)::before {
+  left: 0; height: 100%; width: 3px; border-radius: 0; box-shadow: none;
 }
-:root .launcher-sidebar :has(+ .sidebar-installed-scroll) {
-  background: linear-gradient(100deg, #303946, #252b34);
-  border-top: 1px solid #ffffff0a; padding: 5px 12px;
+:root .launcher-sidebar .sidebar-installed-scroll { scrollbar-width: thin; scrollbar-color: #606976 transparent; }
+:root .launcher-sidebar div:has(+ .sidebar-installed-scroll) {
+  background: linear-gradient(90deg, #303946, #282e37);
+  padding: 4px 11px 4px 7px; color: #c4d6e8;
 }
-:root .launcher-sidebar :has(+ .sidebar-installed-scroll) > :first-child { color: #c4d6e8; letter-spacing: .06em; }
-:root .launcher-sidebar .sidebar-installed-games { padding: 2px 0; gap: 0; }
+:root .launcher-sidebar div:has(+ .sidebar-installed-scroll) > span {
+  display: flex; align-items: center; gap: 6px; color: #c0d0e3; font-size: 12px; letter-spacing: .035em;
+}
+:root .launcher-sidebar div:has(+ .sidebar-installed-scroll) > span::before { content: ""; height: 2px; width: 9px; background: #8193aa; }
+:root .launcher-sidebar .sidebar-installed-games {
+  padding: 2px 0; gap: 0; --sidebar-selection-mark: transparent;
+}
 :root .launcher-sidebar .sidebar-installed-games .sidebar-game-item {
-  padding: 3px 10px 3px 18px; min-height: 25px; gap: 7px; border-radius: 0;
-  box-shadow: none; color: #c0c6d1;
+  padding: 3px 8px 3px 23px; min-height: 25px; gap: 6px; border-radius: 0; border: none;
+  box-shadow: none; color: #d5dae2;
 }
-:root .launcher-sidebar .sidebar-game-item > :first-child {
-  width: 19px; height: 19px; border-radius: 1px; box-shadow: none;
-}
-:root .launcher-sidebar .sidebar-game-item > span.flex-1 { color: inherit; font-size: 12.5px; line-height: 17px; }
+:root .launcher-sidebar .sidebar-game-item > :first-child { width: 19px; height: 19px; border-radius: 0; box-shadow: none; }
+:root .launcher-sidebar .sidebar-game-item > span.flex-1 { color: inherit; font-size: 13px; line-height: 17px; font-weight: 500; }
 :root .launcher-sidebar .sidebar-game-item:hover { background-color: #374251; color: white; }
-:root .launcher-sidebar .sidebar-game-item.active { background-color: #3e5069; color: #fff; }
-:root .launcher-sidebar [data-sidebar-footer] { background: #191d25; padding: 6px 14px; border-top: 1px solid #363d48; }
+:root .launcher-sidebar .sidebar-game-item.active { background-color: #3e5069; color: white; }
+:root .launcher-sidebar .sidebar-game-item:has(.equalizer-icon) { background-color: #172121; color: #b2d876; }
+:root .launcher-sidebar [data-sidebar-footer] { background: #171d25; padding: 7px 14px; border-top: 1px solid #363d48; }
+:root .launcher-sidebar [data-sidebar-footer] button { color: #9ba7b6; }
+:root .launcher-sidebar [data-sidebar-footer] button:hover { color: white; }
 
-/* The artwork remains full bleed. The control rail is solid enough to read on bright covers. */
+/* Let the game artwork keep Steam's wide crop. The commands contribute their own
+   height, so a wrapped row never covers the logo or shifts the crop. */
 :root .launcher-shell .game-detail-modal-overlay {
   background: radial-gradient(ellipse at 68% 0, #354353, transparent 62%), linear-gradient(#2c313c, #1e2127);
 }
-:root .game-detail-hero .game-detail-scenery { mask-image: linear-gradient(#000 58%, #000b 85%, #0006); }
-:root .game-detail-hero .game-heading:has(.game-command-row) { inset-inline: 0; bottom: 0; gap: 10px; }
-:root .game-heading:has(.game-command-row) .game-identity { padding-inline: clamp(18px, 2cqw, 36px); text-shadow: 0 2px 6px #000; }
-:root .game-heading .game-facts { color: #bdc5cc; }
-:root .game-heading .game-command-row {
-  padding: 11px clamp(14px, 1.65cqw, 28px); gap: 9px 14px;
-  background: linear-gradient(100deg, #20242aea, #282f39ee 55%, #20252cf7);
-  border-block: 1px solid #ffffff14;
+:root .game-detail-scroll { scrollbar-width: thin; scrollbar-gutter: auto; }
+:root .game-detail-hero:has(.game-command-row) {
+  height: auto; min-height: 0; max-height: none; background: transparent;
+  padding-top: var(--steam-bar);
 }
-:root .game-heading .game-actions { gap: 6px; }
-:root .game-detail-hero :is(.game-actions > button, .game-quick-link, .game-badges > button) {
+:root .game-detail-hero:has(.game-command-row)::before {
+  content: ""; display: block; padding-top: clamp(196px, 20.5%, 396px);
+}
+:root .game-detail-hero:has(.game-command-row) .game-detail-scenery {
+  top: var(--steam-bar); bottom: auto; height: calc(clamp(196px, 20.5cqw, 396px) + 52px);
+  mask-image: linear-gradient(#000 calc(100% - 55px), transparent 100%);
+}
+:root .game-detail-hero:has(.game-command-row) .game-detail-scenery > .bg-gradient-to-t {
+  background: linear-gradient(0deg,#171d25a8,transparent 23%);
+}
+:root .game-detail-hero:has(.game-command-row) .game-detail-scenery > .bg-gradient-to-r { background: none; }
+:root .game-detail-hero .game-heading:has(.game-command-row) {
+  position: relative; inset: auto; width: 100%; gap: 0;
+}
+:root .game-heading:has(.game-command-row) .game-identity { display: contents; }
+:root .game-heading:has(.game-command-row) .game-title-slot {
+  position: absolute; bottom: calc(100% + 16px); left: var(--steam-gutter);
+  width: min(45%, 530px); height: clamp(100px, 10.5cqw, 185px); pointer-events: none;
+}
+:root .game-heading .game-title-slot h1 { text-shadow: 0 2px 6px #000b, 0 0 18px #0008; }
+:root .game-heading .game-title-slot img { max-width: 100%; filter: drop-shadow(0 3px 6px #0005); }
+:root .game-heading:has(.game-command-row) .game-facts {
+  order: 2; align-self: stretch; height: auto; min-height: 36px; padding: 7px 16px;
+  margin: 4px var(--steam-gutter) 0; font-size: 12px; gap: 5px 16px; background: #ffffff09;
+  border: 1px solid #ffffff08; border-radius: 2px;
+}
+:root .game-heading .game-facts:empty { display: none; }
+:root .game-heading .game-facts > span > span:first-child { color: #a7b0bc; }
+:root .game-heading .game-facts > span > span + span { color: #d3dce6; }
+:root .game-heading .game-command-row {
+  padding: 9px var(--steam-gutter); gap: 7px 12px; min-height: 66px;
+  background: linear-gradient(180deg, #242b3699, #242a34e8 70%, #262c36);
+  border-top: 1px solid #ffffff1a;
+}
+@media (prefers-reduced-transparency: no-preference) {
+  html:not(.performance-mode) body:not(.performance-mode,.game-performance-mode,.app-minimized) .launcher-shell:not([data-unfocused]) .game-command-row {
+    backdrop-filter: blur(15px);
+  }
+}
+:root .game-heading .game-actions { gap: 7px; }
+:root .game-detail-hero :is(.game-actions > button, .game-quick-link, .game-badges > button, .game-profile-trigger) {
   border-radius: 2px; box-shadow: none;
 }
-:root .game-detail-hero :is(.game-launch:not([data-running]), .game-actions > button.px-6:has(> .lucide-play, > img[alt="Steam"])) {
-  background: linear-gradient(105deg, #58be27, #13af50);
-  border: 0; color: #fff; min-width: clamp(108px, 12cqw, 164px); padding-inline: 15px;
-  text-transform: uppercase; letter-spacing: .04em; font-weight: 600; font-size: 15px;
-  box-shadow: inset 0 1px #ffffff25, 0 2px 4px #0002;
+:root .game-detail-hero .game-heading .game-launch,
+:root .game-detail-hero .game-actions > button.px-6:has(> .lucide-play, > img[alt="Steam"]) {
+  background: var(--steam-play); height: 44px; min-width: clamp(126px, 13cqw, 164px); padding-inline: 16px;
+  border: none; gap: 10px; font-size: 16px; font-weight: 500; text-transform: uppercase;
+  letter-spacing: .045em; color: white; box-shadow: inset 0 1px #ffffff20, 0 1px 3px #0002;
 }
-:root .game-detail-hero .game-actions > button.px-6:has(> .lucide-play, > img[alt="Steam"]) { order: -1; }
-:root .game-detail-hero .game-launch[data-running] { background: linear-gradient(100deg,#219bda,#2664b7); color: white; }
+:root .game-detail-hero .game-heading .game-launch[data-running] { background: var(--steam-action); }
+:root .game-detail-hero .game-heading .game-launch > svg { width: 16px; height: 16px; }
 :root .game-detail-hero .game-actions :is(.game-launch, button.px-6):enabled:hover { filter: brightness(1.13); }
-:root .game-activity { border: 0; }
-:root .game-activity :is(dt,svg) { color: #acb6c4; }
-:root .game-activity dd { color: #e4e9ed; font-weight: 500; }
-:root .game-activity dd[data-playing] { color: #a4d75b; }
-:root .game-detail-hero :is(.game-downloads,.game-owned,.game-quick-link) {
-  background: var(--steam-control); color: #d3dae2; border-color: transparent; font-weight: 500;
+:root .game-detail-hero .game-actions .game-launch:active { filter: brightness(.95); }
+:root .game-heading .game-activity { border: 0; margin-inline: clamp(7px, 1.15cqw, 22px) 2px; padding: 0 8px 0 0; }
+:root .game-activity :is(dt,svg) { color: #aab3bf; }
+:root .game-activity dt { font-size: clamp(10px, .92cqw, 13px); font-weight: 600; letter-spacing: .045em; }
+:root .game-activity dd { color: #d4dae3; font-weight: 500; font-size: 13px; }
+:root .game-activity dd[data-playing] { color: #b6df70; }
+:root .game-activity svg { width: 20px; height: 20px; }
+:root .game-detail-hero :is(.game-downloads,.game-owned,.game-quick-link,.game-profile-trigger) {
+  background: var(--steam-button); color: #c4cbd4; border-color: transparent; font-size: 12px; font-weight: 500;
 }
-:root .game-detail-hero :is(.game-downloads,.game-owned,.game-quick-link):enabled:hover { background: #536376; color: white; }
+:root .game-detail-hero .game-badges { gap: 7px; }
+:root .game-detail-hero :is(.game-downloads,.game-owned,.game-quick-link,.game-profile-trigger):enabled:hover {
+  background: #ffffff28; color: white;
+}
+:root .game-badges :is(.game-quick-link--compact-icon, .game-profile-trigger) > :is(img,svg) { width: 17px; height: 17px; }
 :root .game-detail-hero :is(.game-key-price,.game-key-price span,.game-quick-link--keys > svg) { color: #9adaff; border: none; }
 :root .game-detail-hero .game-key-price { background: #202b38; }
-:root .game-detail-scroll > div.w-full:not(.game-detail-hero) { padding-inline: clamp(16px,1.8vw,32px); }
-:root .launcher-shell .game-detail-panel {
-  background: linear-gradient(105deg, #283543, #242c36); border-radius: 2px; border: 1px solid #ffffff0d;
-  border-top: 2px solid #299be0; box-shadow: 0 3px 12px #0003;
+:root .game-detail-scroll > div.w-full:not(.game-detail-hero) { padding: 14px var(--steam-gutter) 5px; }
+:root .game-detail-scroll .launcher-card {
+  background: var(--steam-pane); border-radius: 2px; border: 1px solid #ffffff08;
+  box-shadow: 0 1px 2px #0002; padding: 16px;
 }
-:root .game-detail-panel span.uppercase { color: #adbccc; }
-:root .game-detail-scroll :is(h2,h3).uppercase { color: #b6c7d7; letter-spacing: .065em; }
-:root .game-detail-scroll :is(.aspect-video,[data-media-index]) { border-radius: 2px; }
+:root .launcher-shell .game-detail-scroll .game-detail-panel {
+  background: var(--steam-pane); padding: 14px 18px; gap: 12px; box-shadow: 0 1px 2px #0002;
+}
+:root .game-detail-scroll .game-detail-panel > div { min-width: 0; overflow-wrap: anywhere; }
+:root .game-detail-panel span.uppercase { color: #b0becf; letter-spacing: .055em; font-weight: 600; }
+:root .game-detail-scroll .game-detail-panel .mb-2 { margin-bottom: 4px; }
+:root .game-detail-panel .font-black { font-size: 18px; font-weight: 600; letter-spacing: 0; }
+:root .game-detail-scroll .launcher-card :is(h3,h4), :root .game-detail-scroll h3.uppercase {
+  color: #b9c9db; text-transform: uppercase; letter-spacing: .07em; font-weight: 500; font-size: 13px;
+}
+:root .game-detail-scroll :is(.aspect-video,[data-media-index],.launcher-card .rounded-xl,.launcher-card .rounded-lg) { border-radius: 2px; }
 :root .game-detail-scroll div:has(> h3 > .lucide-layers) {
-  background: var(--steam-strip); padding: 6px 12px; margin-bottom: 10px;
+  background: var(--steam-strip); padding: 6px 12px; margin-bottom: 0; box-shadow: 0 0 12px #0005;
 }
 :root .game-detail-scroll div:has(> h3 > .lucide-layers) > :is(h3,span) { color: white; }
+:root .game-detail-scroll div:has(> h3 > .lucide-layers) + .grid {
+  background: linear-gradient(110deg,#22313d,#2c3944); padding: 12px; border: 1px solid #23638c;
+  box-shadow: 0 5px 13px #0006; gap: 12px;
+}
+:root .game-detail-scroll [data-media-index]:hover { border-color: var(--theme-accent); }
 @media (max-width:1023px) {
   :root .game-detail-panel > div:nth-child(2) { border-top: 0; padding-top: 0; }
 }
+@container (max-width: 890px) {
+  :root .game-heading .game-command-row { min-height: 57px; padding: 8px 12px; gap: 6px; }
+  :root .game-detail-hero .game-heading .game-launch { min-width: 106px; height: 38px; padding-inline: 10px; font-size: 13px; gap: 6px; }
+  :root .game-heading .game-activity { margin-inline: 4px; padding: 0; gap: 10px; }
+  :root .game-detail-hero .game-badges { gap: 4px; }
+  :root .game-heading .game-activity :is(dt,dd) { font-size: 10px; }
+  :root .game-heading .game-activity svg { display: none; }
+  :root .game-heading .game-activity > div { grid-template-columns: 1fr; }
+  :root .game-heading:has(.game-command-row) .game-facts { margin-inline: 12px; padding-inline: 10px; }
+}
 
-/* Library shelves, news and discovery */
-:root .home-view .home-discovery-nav {
-  padding-inline: 14px; min-height: 44px; flex-wrap: wrap; row-gap: 6px;
-  border-radius: 2px; background: linear-gradient(100deg,#34485f,#243850); border: 0; box-shadow: 0 3px 9px #0004;
+:root .game-profile-dialog { --profile-line: #ffffff10; --profile-accent: var(--steam-blue); }
+:root .game-profile-panel {
+  background: #232831; border: 1px solid #49515d; border-radius: 2px; box-shadow: var(--steam-lift);
 }
-:root .home-view :is(.home-discovery-nav > span, .home-hero-kicker) { color: #87cff8; }
-:root .home-view .home-hero-kicker::before { background: #87cff8; }
-:root .home-view .hero-actions > button { border-radius: 2px; }
-:root .home-view .hero-actions .btn-primary { background: linear-gradient(110deg,#118bd3,#2264b7); color: white; }
+:root .game-profile-panel :is(.game-profile-header,footer) { background: var(--theme-rail); }
+:root .game-profile-panel :is(.game-profile-header h2,.game-profile-group h3) { font-weight: 500; letter-spacing: 0; }
+:root .game-profile-panel .game-profile-group h3 { color: #7acaff; }
+:root .game-profile-panel .app-select-trigger { background-color: #363c48; border-radius: 2px; }
+
+/* Library. Keep every tile the same height so the virtual grid can measure rows. */
+:root .launcher-shell .launcher-toolbar.sticky {
+  background: #282e38; backdrop-filter: none; border: 0; box-shadow: 0 2px 6px #0004;
+}
+:root .launcher-toolbar:has(#library-view-grid) {
+  padding: 14px var(--steam-gutter) 12px;
+}
+:root .launcher-toolbar:has(#library-view-grid) > .mb-4 { margin-bottom: 10px; gap: 14px; }
+:root .launcher-toolbar:has(#library-view-grid) > .mb-4 > div { display: flex; gap: 10px; align-items: baseline; }
+/* The top bar already names the page. Keep the second heading for assistive technology. */
+:root .launcher-content:has(.topbar h1) .launcher-toolbar:has(#library-view-grid) h2 {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+:root .launcher-toolbar:has(#library-view-grid) p { font-size: 16px; font-weight: 500; color: #c4cfdf; margin: 0; }
+:root .launcher-toolbar:has(#library-view-grid) .btn-ghost {
+  padding: 6px 12px; font-size: 13px; font-weight: 500; background: var(--steam-control); border-radius: 2px;
+  border: none; color: #d3dbe4;
+}
+:root .launcher-toolbar:has(#library-view-grid) .btn-ghost:hover { background: #536578; color: white; }
+:root .launcher-toolbar:has(#library-view-grid) > .gap-4 { gap: 10px; align-items: flex-start; }
+:root .launcher-toolbar:has(#library-view-grid) > .gap-4 > .gap-4 {
+  flex: 1; min-width: 0; flex-wrap: wrap; gap: 9px;
+}
+:root .launcher-toolbar:has(#library-view-grid) .w-64 { flex: 1 1 180px; max-width: 320px; min-width: 0; }
+:root :is(.launcher-toolbar:has(#library-view-grid) input,#catalogue-search) {
+  height: 32px; border-radius: 2px; background: var(--steam-well); border: 1px solid #111820;
+  color: #e5ecf5; box-shadow: inset 0 1px 3px #0003;
+}
+:root :is(.launcher-toolbar:has(#library-view-grid) input,#catalogue-search):focus { border-color: var(--steam-blue); }
+:root .launcher-toolbar:has(#library-view-grid) .gap-1 {
+  flex-wrap: wrap; background: #1d222b; border: 0; border-radius: 2px; padding: 0; gap: 1px;
+}
+:root .launcher-toolbar :is([id^=library-tab-], #library-view-list, #library-view-grid),
+:root .cat-nav button {
+  min-height: 32px; padding: 5px 10px; border-radius: 1px; border: 0; color: #bcc9d8; font-size: 13px;
+}
+:root .launcher-toolbar :is([id^=library-tab-], #library-view-list, #library-view-grid):hover,
+:root .cat-nav button:hover { color: #fff; background: #384354; }
+:root .launcher-toolbar :is([id^=library-tab-], #library-view-list, #library-view-grid).shadow-sm,
+:root .cat-nav button[aria-pressed=true] {
+  background: linear-gradient(0deg,#305276,#304157); color: #fff; box-shadow: inset 0 -2px var(--steam-blue);
+}
+:root .launcher-shell [data-library-results] { padding: var(--steam-gutter); }
+:root [data-library-results] > .grid.grid-cols-2 {
+  gap: clamp(18px, 1.65vw, 36px);
+  grid-template-columns: repeat(auto-fill, minmax(min(clamp(154px, 10.8vw, 218px), 100%), 1fr));
+}
+:root .launcher-shell :is(.library-grid-card, .store-card-art) {
+  background: var(--steam-well); color: #e2e8ef; box-shadow: var(--steam-lift); border: 0; border-radius: 0;
+}
+:root .launcher-shell :is(.library-card-art,.library-list-art,.home-update-image),
+:root .launcher-shell :is(.store-card-art,.library-card-art) :is(img,.rounded-xl) { border-radius: 0; }
+:root :is(.library-card-art,.store-card-art)::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(124deg, #fff2, #ffffff06 43%, transparent 43.2%); box-shadow: inset 0 1px #ffffff1a;
+}
+:root .launcher-shell :is(.library-grid-card,.store-card-art):is(:hover,:focus-within),
+:root :is(.store-game-card,.cat-card):is(:hover,:focus-within) .store-card-art {
+  box-shadow: 0 6px 16px #000a, 0 0 0 1px #c5e1fa87;
+}
+:root .library-grid-card > .p-3 {
+  position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); pointer-events: none;
+  max-width: 92%; width: max-content; padding: 3px 9px; border: none; background: #323c49f2;
+  transition: transform .16s ease, background-color .16s;
+}
+:root .library-grid-card > .p-3 p { font-weight: 500; color: #e3eaf3; text-align: center; }
+:root .library-grid-card > .p-3 > div { display: none; }
+:root .library-grid-card:is(:hover,:focus-within) > .p-3 {
+  transform: translate(-50%, -50px); background: transparent; width: 100%; text-shadow: 0 1px 3px black;
+}
+:root .library-grid-card:is(:hover,:focus-within) > .p-3 > div {
+  display: flex; flex-wrap: wrap; justify-content: center; margin-top: 2px; gap: 3px 7px;
+}
+:root .library-grid-card .library-card-art > .absolute { background: linear-gradient(transparent 28%, #1016205e 46%, #101620fa 92%); }
+:root .library-grid-card:focus-within .library-card-art > .absolute { opacity: 1; pointer-events: auto; }
+:root .launcher-shell :is(.library-grid-card,.library-list-card) :is(button,.rounded-full,.badge-installed) { border-radius: 2px; }
+:root .launcher-shell :is(.library-grid-card,.library-list-card) button:has(> img[alt=Steam], > .lucide-play) {
+  background: var(--steam-play); color: #fff; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+}
+:root :is(.library-grid-card,.library-list-card) button .lucide-play { fill: currentColor; }
+:root .launcher-shell :is(.library-grid-card,.library-list-card) button:has(> .lucide-download) { background: var(--steam-action); }
+:root .launcher-shell :is(.library-grid-card,.library-list-card) button:enabled:hover { filter: brightness(1.13); }
+:root .launcher-shell .library-list-card { padding: 6px 10px; background: #ffffff06; border: 0; border-radius: 1px; }
+:root .launcher-shell .library-list-card:hover { background: #3e5069; }
+:root .library-list-card .library-list-art { width: 42px; height: 48px; }
+
+/* Spotlight, shelves and the Store. Use the blue section gradient for featured content only. */
+:root .launcher-shell .home-view.home-discovery { background: linear-gradient(160deg, #303949, #262c36 65%, #22262d); }
+:root .home-view .hero-scenery .hero-gradient {
+  background: linear-gradient(90deg, #101c29f5, #122537c9 24%, #121d2b63 54%, transparent 85%);
+}
+:root .home-view .hero-scenery .hero-gradient + div { background: linear-gradient(#151c2990, transparent); }
+:root .home-view .hero-scenery .hero-gradient ~ div:last-child { background: linear-gradient(0deg,#162435f2,transparent 85%); }
+:root .home-view .hero-copy h2 { font-weight: 550; letter-spacing: -.025em; text-shadow: 0 2px 6px #0006; }
+:root .home-view .hero-genres > span {
+  color: #a4d5f4; background: #355a7999; border: 0; border-radius: 2px; font-size: 11px;
+}
+:root .home-view .hero-description { color: #d3dae2; font-size: 13px; line-height: 1.65; }
+:root .home-view .home-hero-kicker { color: #67c1f5; font-size: 11px; }
+:root .home-view .home-hero-kicker::before { background: currentColor; }
+:root .home-view .hero-actions > button {
+  border-radius: 2px; font-size: 13px; font-weight: 550; background: #334558; border: 0; color: #e6eff9;
+}
+:root .home-view .hero-actions .btn-primary { background: var(--steam-action); color: white; }
 :root .home-view .hero-actions .btn-primary svg { fill: currentColor; color: white; }
-:root .home-view .hero-actions .btn-primary:hover { background: #1899e3; }
-:root .home-view .home-discovery-nav .home-catalogue-link { padding: 5px 9px; }
-:root .home-view .home-row-heading p { margin-top: 2px; }
-:root .home-view .home-row-more { padding: 4px 8px; }
-:root .home-view div:has(> .home-row-heading) { margin-bottom: 0; }
-:root .home-view div:has(> .home-row-heading) + .carousel-container { margin-top: 0; padding-top: 12px; }
-:root .home-discovery-nav button { border-radius: 1px; color: #d6e2eb; }
-:root .home-discovery-nav button:hover { color: white; background: #198fd7; }
-:root .home-view :is(.home-section-heading,.release-calendar-heading,div:has(> .home-row-heading)) {
-  background: var(--steam-strip); border-radius: 1px; padding: 7px 12px; box-shadow: 0 3px 8px #0003;
+:root .home-view .hero-actions > button:enabled:hover { background: #1999e9; color: white; }
+:root .home-view :is(#hero-prev, #hero-next) { height: 74px; border: 0; border-radius: 1px; background: #09162670; }
+:root .home-view :is(#hero-prev, #hero-next):hover { background: #5086a888; }
+:root .home-view .hero-pagination--compact { bottom: 10px; padding: 0; border: none; background: none; gap: 1px; }
+:root .home-view .hero-pagination--compact > button { width: 20px; }
+:root .home-view .hero-pagination--compact > button::after { width: 16px; height: 8px; border-radius: 2px; }
+:root .home-view .hero-pagination--compact > button[aria-current=true]::after { background: #edf7ff; }
+:root .home-view .home-discovery-content { padding-inline: var(--steam-gutter); }
+:root .home-view .home-discovery-nav {
+  padding: 6px 12px; min-height: 42px; flex-wrap: wrap; gap: 5px 16px;
+  border-radius: 1px; background: linear-gradient(100deg,#3b668a,#2e4e74 40%,#142f50); border: 0; box-shadow: 0 3px 7px #0004;
 }
-:root .home-view :is(.home-section-heading,.release-calendar-heading,.home-row-heading) :is(h2,h3) {
+:root .home-view .home-discovery-nav > div { gap: 3px; }
+:root .home-view .home-discovery-nav > span { color: #c1e6ff; font-size: 11px; }
+:root .home-view .home-discovery-nav button { font-size: 12px; padding: 6px 9px; border-radius: 1px; color: #e8f2f9; }
+:root .home-view .home-discovery-nav button:hover { color: #fff; background: #198fd7; }
+:root .home-view div:has(> .home-row-heading) { margin: 0; gap: 12px; padding: 0; }
+:root :is(.home-view div:has(> .home-row-heading),.launcher-toolbar:has(#library-view-grid) > .mb-4)::after {
+  content: ""; height: 1px; flex: 1; background: linear-gradient(90deg, #ffffff35, #ffffff09);
+}
+:root :is(.home-view .home-row-heading + div,.launcher-toolbar:has(#library-view-grid) > .mb-4 .btn-ghost) { order: 1; flex-shrink: 0; }
+:root .home-view .home-row-heading h3 { font-weight: 500; font-size: 17px; color: #d6dbe2; letter-spacing: 0; }
+:root .home-view .home-row-heading p { margin-top: 2px; font-size: 12px; line-height: 1.35; color: #a1afc0; }
+:root .home-view .home-row-heading + div button { height: 27px; color: #bdc9d6; border-radius: 2px; background: #ffffff0a; }
+:root .home-view .home-row-heading + div button:hover { color: white; background: #435568; }
+:root .home-view .home-row-more { padding: 4px 8px; }
+:root .home-view .carousel-container { margin-top: 0; padding-top: 14px; gap: clamp(17px,1.5vw,29px); }
+:root .home-view .carousel-item { width: clamp(146px,12.4vw,213px); }
+:root .home-view .store-card-art > div:first-child { border-radius: 0; }
+:root .home-view .store-card-art :is(button,.rounded-md) { border-radius: 2px; }
+:root .home-view .store-card-art > .top-2.right-2 {
+  top: 0; right: 0; background: #4c6b22; color: #beee11; font-size: 14px; font-weight: 550; border: 0;
+}
+:root .home-view .store-card-art [data-installed] { background: #1d82be; border: none; }
+:root .home-view .store-game-card > .mt-3 { margin-top: 10px; padding-inline: 0; }
+:root .home-view :is(.home-section-heading,.release-calendar-heading) {
+  background: var(--steam-strip); border-radius: 0; padding: 7px 12px; box-shadow: 0 3px 8px #0003;
+}
+:root .home-view :is(.home-section-heading,.release-calendar-heading) :is(h2,h3) {
   font-size: 14px; text-transform: uppercase; letter-spacing: .055em; font-weight: 600; color: white;
 }
-:root .home-view :is(.home-section-heading,.release-calendar-heading,.home-row-heading) p { color: #d9e8f4; }
-:root .launcher-shell :is(.store-game-card, .library-grid-card, .library-list-card, .home-update-card, .release-calendar-card) {
-  border-radius: 2px; border-color: #ffffff08; box-shadow: 0 3px 10px #0005;
-  background: linear-gradient(125deg,#2c3846,#232a34); color: #e2e8ef;
+:root .home-view :is(.home-section-heading,.release-calendar-heading) :is(p,svg,div > span) { color: #d9e8f4; }
+:root .home-view :is(.home-update-card,.release-calendar-card) {
+  border-radius: 1px; border: 1px solid #ffffff0b; background: var(--steam-pane); color: #e2e8ef; box-shadow: 0 2px 6px #0003;
 }
-:root .launcher-shell :is(.store-game-card,.library-grid-card,.library-list-card,.home-update-card,.release-calendar-card):hover {
-  border-color: #76caff; box-shadow: 0 4px 16px #0007; background: #35485a;
-}
-:root .launcher-shell :is(.store-card-art,.library-card-art,.library-list-art,.home-update-image) { border-radius: 1px; }
-:root .launcher-shell .store-card-art :is(img,.rounded-xl) { border-radius: 1px; }
-:root .launcher-shell .store-game-card > .mt-3 { margin-top: 0; padding: 9px 8px 11px; }
-:root .launcher-shell .library-list-card { padding: 7px 12px; }
-:root .launcher-shell :is(.home-row-more,.home-updates-more,.home-catalogue-link) { border-radius: 2px; color: white; background-color: #ffffff12; }
+:root .home-view :is(.home-update-card,.release-calendar-card):hover { background-color: #394656; border-color: #73869d; }
+:root .home-view :is(.home-updates-more,.home-catalogue-link) { border-radius: 2px; color: #fff; background-color: #ffffff12; }
 
-/* Desktop surfaces, also used in the docked Friends view. */
-:root .launcher-shell :is(.settings-nav-group > button, .settings-content-body > div > section, .settings-glass-card, .appearance-card, .clip-library-toolbar button:not([role=switch])),
-:root .friends-window :is(.friends-toolbar label,.friends-add,.friends-chat-bubble,.friends-chat-composer) { border-radius: 3px; }
-:root .launcher-shell .settings-navigation { background: #202630; }
-:root .launcher-shell .settings-nav-group > button[aria-current] { border-color: transparent; box-shadow: inset 3px 0 #28a9ff; background: #374a60; color: white; }
-:root .friends-window { background: linear-gradient(#222b38,#1b2029); color: #dce5ee; }
-:root .friends-window .friends-titlebar { background: #161c24; border-bottom: 1px solid #10151c; }
+:root .catalogue-scroll .launcher-toolbar { background: linear-gradient(110deg,#294660,#223145); }
+:root .cat-nav { gap: 2px; }
+:root .cat-nav button:last-child, :root .cat-more { background: #67c1f520; color: #67c1f5; border-radius: 2px; }
+:root :is(.cat-panel, .catalogue-filters) {
+  background: linear-gradient(115deg,#34485f,#1c2838 84%); border: 1px solid #475972; border-radius: 2px; box-shadow: var(--steam-lift);
+}
+:root .catalogue-scroll [data-catalogue-results] > .grid {
+  grid-template-columns: repeat(auto-fill,minmax(min(clamp(146px,10vw,194px),100%),1fr)); gap: clamp(15px,1.25vw,24px);
+}
+:root .cat-card .store-card-art > div:first-child, :root .cat-panel :is(button, .cat-tags span),
+:root .cat-card :is(.cat-wish,.cat-players,.cat-demo), :root .cat-fields input[type=checkbox] { border-radius: 2px; }
+:root .cat-card .cat-deal {
+  bottom: 0; right: 0; font-size: 15px; border-radius: 0; background: #4c6b22; color: #beee11; border: none; font-weight: 500;
+}
+:root .cat-card .cat-demo { background: #1b6593; color: #fff; border: none; }
+:root .cat-card .cat-demo:hover { background: #239de5; }
+:root .cat-meta { color: #adb7c5; }
+:root .cat-price[data-sale] strong, :root .cat-nav [data-section=deals] svg { color: #beee11; }
+:root .cat-panel .cat-tags span { background: #40586e; color: #dae8f7; }
+:root .cat-copy h3 { font-weight: 500; letter-spacing: .01em; }
+
+/* Settings use the neutral desktop palette, with blue reserved for active controls. */
+:root .launcher-shell .settings-view {
+  --settings-line: #ffffff12; --settings-accent: var(--steam-blue); background: #23262e;
+}
+:root .launcher-shell .settings-navigation { background: #171d25; padding-inline: 8px; }
+:root .launcher-shell .settings-navigation-heading { font-size: 17px; letter-spacing: 0; font-weight: 500; }
+:root .launcher-shell .settings-nav-group > p { letter-spacing: .075em; color: #8d98a7; }
+:root .launcher-shell .settings-nav-group > button {
+  border-radius: 1px; color: #c1c7d0; font-size: 14px; font-weight: 450; padding-inline: 13px;
+}
+:root .launcher-shell .settings-nav-group > button svg { color: #9da6b6; }
+:root .launcher-shell .settings-nav-group > button:hover { color: white; background: #2b303a; }
+:root .launcher-shell .settings-nav-group > button[aria-current] {
+  border-color: transparent; background: #3d4450; color: #fff; box-shadow: none;
+}
+:root .launcher-shell .settings-nav-group > button[aria-current]::before { content: none; }
+:root .launcher-shell .settings-nav-group > button[aria-current] svg { color: white; }
+:root .settings-page-heading { padding-bottom: 18px; margin-bottom: 18px; }
+:root .launcher-shell .settings-page-heading h1 { font-size: 23px; letter-spacing: 0; font-weight: 500; }
+:root .launcher-shell .settings-page-heading p { color: #8dcdf5; }
+:root .launcher-shell .settings-content-body > div > section,
+:root .launcher-shell .settings-view :is(.settings-glass-card,.appearance-card,.launcher-card) {
+  border-radius: 2px; border-color: #ffffff08; background: #ffffff05; box-shadow: none;
+}
+:root .launcher-shell .settings-view .settings-glass-card[data-selected] { border-color: #4781a7; background: #29394b; }
+:root .launcher-shell .settings-content-body h2 { color: #e0e5ed; font-size: 15px; font-weight: 550; letter-spacing: 0; }
+:root .settings-view :is(input[type=text],input[type=search],input[type=number],textarea) {
+  background: #15191f; border: 1px solid #13171d; border-radius: 2px; color: #d3dae2;
+}
+:root .launcher-shell .settings-view .app-select-trigger { background: #383d47; border-radius: 2px; color: #edeff3; }
+:root .launcher-shell .settings-view .app-select-trigger:is(:hover,[aria-expanded=true]) { background: #474e5c; }
+:root .launcher-shell .settings-view :is(button[role=switch][aria-checked=true],.settings-toggle > input:checked + span) {
+  background: var(--steam-blue); border-color: transparent;
+}
+:root .launcher-shell .settings-view button[role=switch][aria-checked=true] > span,
+:root .launcher-shell .settings-view .settings-toggle > input:checked + span::before { background: #fff; }
+
+/* Transfer rows and graph. Preserve the separate paused and error states. */
+:root .download-workspace { background: linear-gradient(160deg, #313947, #232832 45%, #1b2028); }
+:root .download-workspace > * { max-width: 1360px; margin-inline: auto; }
+:root .download-workspace-symbol { background: #243142; color: var(--steam-blue); border: none; border-radius: 1px; }
+:root .download-workspace :is(.download-workspace-stats,.download-section-heading) { color: #b1bdcd; font-size: 12px; }
+:root .download-workspace .download-section-heading h2 {
+  text-transform: uppercase; font-weight: 550; font-size: 13px; letter-spacing: .06em; color: #b5c6db;
+}
+:root .download-task { background: #1c222c; border: 1px solid #ffffff08; border-radius: 1px; }
+:root .download-task:has(.download-graph) { background: linear-gradient(105deg, #283c52,#1b2634); }
+:root .download-task-cover { border: none; border-radius: 0; box-shadow: var(--steam-lift); }
+:root .download-task-progress { border-radius: 0; height: 5px; background: #0e1620; }
+:root .download-task:not([data-status=paused],[data-status=extracting],[data-status=error]) .download-task-progress > span {
+  background: #1a9fff; border-radius: 0;
+}
+:root .download-graph:not([data-paused]) .download-graph-line { stroke: #25a8ff; }
+:root .download-graph stop { stop-color: #259fff; }
+:root .download-graph .download-graph-heading > span:first-child { color: #7ccaff; }
+:root .download-graph .download-graph-heading i { background: #25a8ff; }
+:root .download-graph .download-graph-heading strong { color: white; }
+:root :is(.download-dialog-panel,.download-preferences,.clip-library-menu,.clip-health-panel,.clip-cleanup-menu) {
+  border: 1px solid #444d5c; border-radius: 2px; background: #282e39; color: #dce5ef; box-shadow: 0 6px 26px #0007;
+}
+:root :is(.download-dialog-header,.download-dialog-footer,.download-start-footer) { background: var(--theme-rail); }
+:root :is(.download-release,.download-folder,.download-host-row,.download-secondary,.download-icon-button,
+           .download-dialog-filters label,.download-release-symbol,.download-transfer-button) { border-radius: 2px; }
+:root :is(.download-release-symbol,.download-steps [data-current]) { color: #8acffb; }
+:root .download-release:hover { background: #354d65; border-color: #417497; }
+:root :is(.download-primary,.clip-library-save,.clip-export-button) {
+  background: var(--steam-action); color: #fff; border: 0; border-radius: 2px; font-weight: 550;
+}
+:root :is(.download-primary,.clip-library-save,.clip-export-button):enabled:hover { background: #1a9fff; color: white; }
+:root .clip-library-save kbd { color: #d6ebfb; border-color: #ffffff30; }
+:root .clip-library :is(.clip-library-controls button,.clip-library-toolbar button:not([role=switch]),
+                        .clip-library-art,.clip-library-search,.clip-library-duration,.clip-library-menu button) { border-radius: 2px; }
+:root .clip-library-toolbar::before { background: #252b35; backdrop-filter: none; }
+:root .clip-library-search { background: #151c24; border-color: #15191d; }
+:root .clip-library-search input::placeholder { color: #96a2b3; }
+:root .clip-library-section-heading h2 { font-size: 15px; font-weight: 500; color: #cbd6e4; }
+:root .clip-library-art { box-shadow: 0 2px 6px #0006; }
+:root .clip-library-card[data-selected] .clip-library-checkbox { background: var(--steam-blue); border-color: var(--steam-blue); }
+:root .clip-library-card:is(:hover,[data-selected]) .clip-library-art { outline: 1px solid #76caff; }
+
+/* The same roster is available both docked and in its own window. */
+:root .friends-window { background: linear-gradient(150deg,#242d3a,#1b2029 44%); color: #dce5ee; border-radius: 2px; }
+:root .friends-window :is(.friends-toolbar label,.friends-add,.friends-chat-bubble,.friends-chat-composer,.friends-avatar,.friends-avatar > span,.friends-avatar img) { border-radius: 2px; }
+:root .friends-window .friends-titlebar { background: var(--theme-rail); border-bottom: 1px solid #10151c; }
+:root .friends-window .friends-titlebar :is(h2,svg) { color: #bcc9da; }
+:root .friends-window .friends-self strong { color: #66c0f4; font-weight: 550; }
+:root .friends-window .friends-avatar:has(i[data-status=online]) > span { box-shadow: 0 0 0 1px #66c0f4; }
+:root .friends-window .friends-avatar:has(i[data-status=ingame]) > span { box-shadow: 0 0 0 1px #a5ce52; }
+:root .friends-window .friends-avatar i[data-status=online] { background: #67c1f5; }
+:root .friends-window .friends-avatar i[data-status=ingame] { background: #a5ce52; }
 :root .friends-window .friends-tabs > button[aria-selected=true] { color: #72ccff; }
+:root .friends-window .friends-tabs > button[aria-selected=true]::after { background: var(--steam-blue); }
+:root .friends-window .friends-group-title { background: #ffffff05; color: #a6b6ca; padding-inline: 6px; }
 :root .friends-window .friends-chat-bubble[data-own] { background: #253f57; border-color: #3d5973; }
-:root .friends-window :is(.friends-add,.friends-chat-heading strong,.friend-row:not([data-offline]) .friend-open strong) { color: #8ed3ff; }
-:root .friends-window .friend-row .friend-open:has([data-playing]) :is(strong,[data-playing]) { color:#b3df6c; }
+:root .friends-window :is(.friends-add,.friends-chat-heading strong,.friend-row:not([data-offline]) .friend-open strong) { color: #83caff; }
+:root .friends-window .friend-row .friend-open:has([data-playing]) :is(strong,[data-playing]) { color: #b3df6c; }
 :root .friends-window .friend-row[data-offline] .friend-open strong { color: #a7afbf; }
-:root .friends-window .friend-row { border-radius: 1px; }
+:root .friends-window .friend-row { border-radius: 1px; min-height: 52px; }
+:root .friends-window .friend-open { padding-block: 6px; }
 :root .friends-window .friend-row:hover { background: #344356; }
-:root .friends-window .friends-toolbar label { background: #131921; border-color: #0e131a; }
+:root .friends-window :is(.friends-toolbar label,.friends-chat-composer) { background: #131921; border-color: #0e131a; }
 :root .friends-window .friends-chat-gif-picker { --gif-accent: #66c0f4; }
-@container (max-width: 760px) {
-  :root .game-heading .game-command-row { padding: 8px 12px; }
-  :root .game-heading .game-quick-actions { margin-inline-start: 0; }
+@media (prefers-reduced-motion: reduce) {
+  :root .library-grid-card > .p-3 { transition: none; }
 }
